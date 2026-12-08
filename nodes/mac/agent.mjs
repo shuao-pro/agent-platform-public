@@ -857,6 +857,11 @@ async function main() {
     log.info('listening', { port: wire.port, role: 'exec', bind: '0.0.0.0' });
   }
   if (CMD_PORT > 0) {
+    /**
+     * 这个口故意不套 TLS：它只绑 127.0.0.1，跨机流量由 tailscale serve 终结 TLS
+     * 再以明文转发进来。本机环回不是网线，给它加证书只会让 tailscale 配置更脆
+     * （serve 的后端就得改成 https+insecure）。别「顺手补齐」——文档里的口径跟着这里走。
+     */
     const local = new Set(['127.0.0.1', '::1']);
     const cmd = await serve({ host: '127.0.0.1', port: CMD_PORT, name: 'agent-exec-local', log }, (ctx) => execHandler(ctx, local));
     servers.push(cmd);
