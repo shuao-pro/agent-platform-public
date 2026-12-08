@@ -198,7 +198,7 @@ Fields are closed-validated by `protocol/schemas/plan.schema.json`; a wrong fiel
 ## Verification Baseline
 
 ```bash
-node protocol/check-boundaries.mjs   # 451 assertions
+node protocol/check-boundaries.mjs   # 455 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS (really runs one cross-machine task)

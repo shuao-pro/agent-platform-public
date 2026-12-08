@@ -197,7 +197,7 @@ console.log(run.detail.progress, run.detail.critical_path);  // 统计来自控�
 ## 验证基线
 
 ```bash
-node protocol/check-boundaries.mjs   # 451 assertions
+node protocol/check-boundaries.mjs   # 455 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）

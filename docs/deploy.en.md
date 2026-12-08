@@ -61,7 +61,7 @@ Overridable environment variables:
 | `DSH_GATEWAY_TOKEN` | none (generated on first install) | `X-DSH-Token` for the 8800 API |
 | `DSH_BRIDGE_TOKEN` | none (generated on first install) | Bearer for the 8767 / 8765 execution ports |
 | `DSH_NODE_ID` | lowercase `hostname -s` | Event id prefix (`<node_id>#<seq>`) |
-| `DSH_GATEWAY_ALLOW` | `127.0.0.1,::1` | IP whitelist for 8800. Cross-machine use must pass it explicitly; omitting it yields 403 `peer_not_allowed` |
+| `DSH_GATEWAY_ALLOW` | the installed plist's current value, else `127.0.0.1,::1` | IP whitelist for 8800. Cross-machine use must pass it explicitly; omitting it yields 403 `peer_not_allowed`; re-running `install.sh` reuses the installed value instead of quietly narrowing it back to loopback |
 | `DSH_WIRE_ALLOW` | same as `DSH_GATEWAY_ALLOW` | IP whitelist for 8767 |
 | `DSH_TLS` | `1` | Set `0` to fall back to plain HTTP explicitly (it warns). When certificates are missing it calls `deploy/certs.mjs` by default |
 | `DSH_TLS_SAN` | host name and addresses | Extra SANs (comma separated); add the tailnet name when going over tailnet |
@@ -81,8 +81,11 @@ Example (cross-machine deployment, explicitly allowing the control plane):
 DSH_GATEWAY_ALLOW=192.168.1.2 DSH_AGENT_HOME=$HOME/AgentPlatform ./deploy/mac/install.sh
 ```
 
-> The whitelist allows only loopback by default. That is deliberate: a default configuration should not decide whom to trust on the user's behalf.
-> Forgetting it shows up as the control plane getting 403 `peer_not_allowed` — treat that as a missing configuration step, not a fault.
+> The whitelist has three sources, in this order: **environment variable > the installed plist's current value > loopback**.
+> `install.sh` prints which one it used (`== allow      : 100.64.0.1,127.0.0.1,::1  （沿用已装 plist）`), so "it worked yesterday and 403s today"
+> is never something a reinstall did behind your back. With no prior install only loopback is allowed: that is deliberate,
+> a default configuration should not decide whom to trust on the user's behalf. Forgetting it shows up as the control plane
+> getting 403 `peer_not_allowed` — treat that as a missing configuration step, not a fault.
 
 > **It must run in a shell without a sandbox**: Terminal.app, SSH, and launchd-managed processes all work.
 > Some IDE built-in terminals (such as WorkBuddy) carry a sandbox, where `launchctl bootstrap` reports

@@ -236,7 +236,7 @@ Three things, each with exactly one home; nobody writes them a second time:
 | `deploy/certs.mjs` | Generates a CA plus a leaf certificate with openssl, collects SANs, prints the snippets both sides need | Edit your config, read tokens |
 | `deploy/ssh.mjs` | Finds a usable ssh (judged by `ssh -V` printing a version, not by the file existing), builds the remote command, uploads, probes health from the node itself | Read config (`DSH_SSH_*` is parsed only in `core/nodes.mjs`, R33), choose a transport (that is `push-mac.mjs`'s job) |
 
-Four hard agreements:
+Six hard agreements:
 
 1. **Declaring TLS means TLS.** With `DSH_TLS_REQUIRE=1` and no certificate, startup throws `tls_required` instead of silently falling back to plaintext — "looks encrypted" is worse than "said plainly it is not".
 2. **The two external listeners compute TLS parameters once.** `nodes/mac/agent.mjs` computes `serverTls()` once at startup and 8800 / 8767 both use it. 8765 binds `127.0.0.1` only and stays plaintext: cross-machine traffic is TLS-terminated by `tailscale serve`, and a loopback hop is not a cable. Reading the environment once per listener eventually produces the half-broken state where the API is https and the event stream is still plaintext (R32 exists for that).
@@ -244,7 +244,9 @@ Four hard agreements:
 
 4. **Scripts find node themselves instead of trusting PATH.** `swap.sh` / `install.sh` carry a `find_node()`: `AP_NODE`, `~/.local/bin`, brew, `~/.volta`, then the nvm / fnm / asdf version directories, and only then `command -v node`. Through the execution port the node's own PATH (which has node) is inherited; through ssh the shell is sshd's non-login shell (`PATH=/usr/bin:/bin:/usr/sbin:/sbin`) — "not found" must not be reported as "not installed", or someone reinstalls node for nothing. The same scripts hit a zsh trap: **a local variable may not be called `path`** (R35), because zsh ties it to `PATH`; assigning `/health` makes `curl` and `sleep` unfindable inside that function.
 
-5. **A deploy has two possible transports, and the chosen one must be stated.** `deploy/push-mac.mjs` defaults to auto: try ssh when configured, fall back to the execution port and print why; `--ssh` fails rather than silently downgrading. The reason is that the execution port *is* an HTTP service on the node — a half-dead node (process alive, port closed) takes it out first, and ssh is then the only way in.
+5. **A reinstall may not silently change the trust boundary.** `install.sh` resolves the allow-list as "environment variable > the installed plist's current value > loopback" and prints which source it used. The old form was `${DSH_GATEWAY_ALLOW:-127.0.0.1,::1}`: re-running the script for an unrelated reason (say, rotating a token) narrowed the whitelist back to loopback, which showed up as "it connected yesterday and 403s today" while nobody suspected the reinstall (R36 blocks this). Nor may it widen silently: only an explicit environment variable changes it.
+
+6. **A deploy has two possible transports, and the chosen one must be stated.** `deploy/push-mac.mjs` defaults to auto: try ssh when configured, fall back to the execution port and print why; `--ssh` fails rather than silently downgrading. The reason is that the execution port *is* an HTTP service on the node — a half-dead node (process alive, port closed) takes it out first, and ssh is then the only way in.
 
 One trap worth remembering: `checkPin` runs only when `socket.authorized !== false`. A request with a pin but no CA fails at the trust step first, and comparing the fingerprint there would report "certificate missing" when the truth is "I do not trust this certificate".
 
@@ -332,7 +334,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 
 ## 6. How boundaries are verified
 
-`protocol/check-boundaries.mjs` compiles the 34 rules of `boundaries.json` into 451 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
+`protocol/check-boundaries.mjs` compiles the 35 rules of `boundaries.json` into 455 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
 
 | Rule | What the assertion checks |
 |------|---------|
@@ -367,6 +369,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 | R33 | ssh config has one source: no layer may read `DSH_SSH_*` itself (`core/nodes.mjs` excepted) |
 | R34 | The ssh executable path appears only in `deploy/ssh.mjs`: nothing else may hardcode `ssh.exe` / `/usr/bin/ssh` |
 | R35 | Mac-side scripts run under zsh, so `path` may not be a local variable name: in zsh `path` and `PATH` are the same thing, and assigning `/health` makes `curl` and `sleep` unfindable inside that function (the same code is correct under bash, so a local run cannot catch it) |
+| R36 | Re-running `install.sh` may not quietly narrow the allow-list back to loopback: the whitelist resolves as "environment variable > the installed plist's current value > loopback" and prints which source it used. Otherwise "it worked yesterday and 403s today" gets debugged as a network fault when a reinstall caused it |
 
 R4 was once written as absent ("must not inline the four-class list"), and the semantic layer itself ended up flagged as a violation — **rules must be checked for self-consistency too**; it has been changed to present.
 

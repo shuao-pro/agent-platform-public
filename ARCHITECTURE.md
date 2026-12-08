@@ -232,7 +232,7 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 | `deploy/certs.mjs` | 用 openssl 生成 CA + 叶子证书，收集 SAN，打印两端片段 | 不替你改配置，不读令牌 |
 | `deploy/ssh.mjs` | 找可用的 ssh（判据是 `ssh -V` 真报版本，不是文件存在）、拼远端命令、上传、在节点本机探健康 | 不读配置（`DSH_SSH_*` 只在 `core/nodes.mjs` 解析，R33），不选通道（那是 `push-mac.mjs` 的事） |
 
-五条硬约定：
+六条硬约定：
 
 1. **声明了要加密就必须加密。** `DSH_TLS_REQUIRE=1` 而没有证书时抛 `tls_required`（进程起不来），绝不静默退成明文——否则「看起来开了 TLS」比明说没开更危险。
 2. **对外两口的 TLS 参数只算一次。** `nodes/mac/agent.mjs` 启动时算一次 `serverTls()`，8800 与 8767 全用它。各自读一遍环境变量，迟早出现「API 是 https、事件流还是明文」这种半瘫状态（R32 就是挡这个）。8765 只绑 `127.0.0.1`、保持明文：跨机流量由 `tailscale serve` 终结 TLS，本机环回不加密。
@@ -240,7 +240,9 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 
 4. **脚本自己找 node，不指望 PATH。** `swap.sh` / `install.sh` 里有一份 `find_node()`：先试 `AP_NODE`、`~/.local/bin`、brew、`~/.volta`，再试 nvm / fnm / asdf 的版本目录，最后才 `command -v node`。通过执行口跑时继承节点自己的 PATH（含 node），通过 ssh 跑时是 sshd 的非登录 shell（`PATH=/usr/bin:/bin:/usr/sbin:/sbin`）——「没找到」不能报成「没装」，否则人会去重装一遍。同一段脚本里还有个 zsh 的坑：**局部变量不能叫 `path`**（R35），因为 zsh 把它和 `PATH` 绑定，赋成 `/health` 之后同一个函数里的 `curl`、`sleep` 全部「找不到」。
 
-5. **部署通道有两条，选哪条必须说清。** `deploy/push-mac.mjs` 默认 auto：配了 ssh 就先试 ssh，连不上退回执行口，并打印退回原因；`--ssh` 失败就失败，不许偷偷降级。理由是执行口是节点上的 HTTP 服务——节点半死（进程在、端口不通）时它先没，那时 ssh 是唯一的进门方式。
+5. **重装不许悄悄改信任边界。** `install.sh` 的放行名单按「环境变量 > 已装 plist 现值 > 本机回环」解析，并把用的是哪一种打出来。原来的写法是 `${DSH_GATEWAY_ALLOW:-127.0.0.1,::1}`：顺手再跑一次脚本（比如换令牌）就把放行范围收回本机，表现成「昨天能连、今天突然 403」，而人不会想到是重装改的（R36 挡这个）。反过来也不许无提示地放宽：只有环境变量显式给值才改。
+
+6. **部署通道有两条，选哪条必须说清。** `deploy/push-mac.mjs` 默认 auto：配了 ssh 就先试 ssh，连不上退回执行口，并打印退回原因；`--ssh` 失败就失败，不许偷偷降级。理由是执行口是节点上的 HTTP 服务——节点半死（进程在、端口不通）时它先没，那时 ssh 是唯一的进门方式。
 
 指纹校验有个容易踩的坑：`checkPin` 只在 `socket.authorized !== false` 时执行。只配 pin 不配 CA 的请求会先因证书不受信而失败，此时若还去比指纹，就会把「不信这张证书」误报成「证书缺失」。
 
@@ -327,7 +329,7 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 
 ## 6. 边界如何被验证
 
-`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 34 条规则编译成 451 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
+`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 35 条规则编译成 455 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
 
 | 规则 | 断言内容 |
 |------|---------|
@@ -362,6 +364,7 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 | R33 | ssh 配置只有一处来源：各层不得自己读 `DSH_SSH_*`（`core/nodes.mjs` 例外） |
 | R34 | ssh 可执行文件路径只出现在 `deploy/ssh.mjs`：别处不得写死 `ssh.exe` / `/usr/bin/ssh` |
 | R35 | mac 侧脚本是 zsh，不许用 `path` 当局部变量名：zsh 里 `path` 与 `PATH` 是同一个东西，赋成 `/health` 会让函数里的 `curl` 与 `sleep` 全部「找不到」（bash 里同样的代码是对的，本机测不出来） |
+| R36 | 重跑 `install.sh` 不许把放行名单悄悄收回本机：白名单按「环境变量 > 已装 plist 现值 > 本机回环」解析并打印来源。否则「昨天能连、今天突然 403」会被当成故障去查网络，而实际是重装改的 |
 
 R4 曾经写成 absent（「不得内联四分类名单」），结果语义层自己也被判违规——**规则也要检查自洽性**，已改为 present。
 

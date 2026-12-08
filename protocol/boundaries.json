@@ -436,6 +436,13 @@
       "path": "{deploy/mac}",
       "pattern": "local\\s+path=",
       "must": "absent"
+    },
+    {
+      "id": "R36",
+      "claim": "重跑 install.sh 不许把放行名单悄悄收回本机 —— 那会表现成「昨天还能连、今天突然 403」，而人不会想到是重装改的；放行名单必须按「环境变量 > 已装 plist 现值 > 本机回环」解析，并把来源打出来",
+      "path": "{deploy/mac}",
+      "pattern": "DSH_(GATEWAY|WIRE)_ALLOW:-\\s*127\\.0\\.0\\.1",
+      "must": "absent"
     }
   ]
 }

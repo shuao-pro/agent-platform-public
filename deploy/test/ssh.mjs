@@ -305,6 +305,20 @@ async function main() {
     skip('ssh 真部署（打包→上传→解包）', '本地没有可登录的 sshd');
   }
 
+  // ---- 6. install.sh 的放行名单：重跑不许悄悄收回本机 --------------------
+  // 这条不连 ssh：它挡的是「昨天能连、今天突然 403」——加白名单那次重装之后，
+  // 再跑一次 install.sh（比如改令牌）就把放行范围收回 127.0.0.1，而人不会想到
+  // 是重装改的。macOS 才能真跑，所以这里钉源码形状：三级来源 + 打出来源。
+  const install = fs.readFileSync(path.join(REPO, 'deploy', 'mac', 'install.sh'), 'utf8');
+  ok(/prev_env\(\)\s*\{/.test(install), 'install.sh 有读回 plist 现值的 helper');
+  ok(install.indexOf('plutil -extract "EnvironmentVariables.$key" raw') >= 0, 'helper 用 plutil 读已装 plist');
+  for (const key of ['GATEWAY_ALLOW', 'WIRE_ALLOW']) {
+    const want = key + '=$' + '{DSH_' + key + ':-$' + '(prev_env DSH_' + key + ')}';
+    ok(install.indexOf(want) >= 0, key + ' 先看环境变量，再沿用已装 plist', ' 缺失: ' + want);
+    ok(!new RegExp('DSH_' + key + ':-\\s*127\\.0\\.0\\.1').test(install), key + ' 不再把 127.0.0.1 当默认值（重跑会把放行收回本机）');
+  }
+  ok(install.indexOf('ALLOW_FROM="环境变量"') >= 0 && install.indexOf('ALLOW_FROM="沿用已装 plist"') >= 0 && install.indexOf('ALLOW_FROM="默认（只本机）"') >= 0, '来源分三种写清楚');
+  ok(install.indexOf('say "allow') >= 0 && install.indexOf('（$ALLOW_FROM）') >= 0, '启动输出里带着来源，人一眼能看出是沿用还是新设');
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log('');
   if (fails.length) {

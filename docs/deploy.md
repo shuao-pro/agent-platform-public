@@ -61,7 +61,7 @@ DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # 放行控制面（示�
 | `DSH_GATEWAY_TOKEN` | 无（首次安装时随机生成） | 8800 API 的 `X-DSH-Token` |
 | `DSH_BRIDGE_TOKEN` | 无（首次安装时随机生成） | 8767 / 8765 执行口的 Bearer |
 | `DSH_NODE_ID` | `hostname -s` 小写 | 事件 id 前缀（`<node_id>#<seq>`） |
-| `DSH_GATEWAY_ALLOW` | `127.0.0.1,::1` | 8800 的 IP 白名单。跨机必须显式传，漏了会拿到 403 `peer_not_allowed` |
+| `DSH_GATEWAY_ALLOW` | 已装 plist 的现值，否则 `127.0.0.1,::1` | 8800 的 IP 白名单。跨机必须显式传，漏了会拿到 403 `peer_not_allowed`；重跑 `install.sh` 会沿用已装的值，不会悄悄收回本机 |
 | `DSH_WIRE_ALLOW` | 同 `DSH_GATEWAY_ALLOW` | 8767 的 IP 白名单 |
 | `DSH_TLS` | `1` | 设 `0` 显式退回明文 HTTP（会打警告）。默认在缺证书时调 `deploy/certs.mjs` 生成 |
 | `DSH_TLS_SAN` | 本机域名与地址 | 额外 SAN（逗号分隔）；走 tailnet 时把 tailnet 域名加进去 |
@@ -81,7 +81,9 @@ DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # 放行控制面（示�
 DSH_GATEWAY_ALLOW=192.168.1.2 DSH_AGENT_HOME=$HOME/AgentPlatform ./deploy/mac/install.sh
 ```
 
-> 白名单默认只放行本机回环。这是有意的：默认配置不该替用户决定信任谁。
+> 白名单的来源是三级：**环境变量 > 已装 plist 里的现值 > 本机回环**。`install.sh` 会把它打印出来
+> （`== allow      : 100.64.0.1,127.0.0.1,::1  （沿用已装 plist）`），所以「昨天能连、今天 403」不会是重装改的。
+> 默认（从没装过）只放行本机回环：这是有意的，默认配置不该替用户决定信任谁。
 > 忘了传就表现为控制面拿到 403 `peer_not_allowed`——把它当成配置缺一步，不是故障。
 
 > **必须在没有 sandbox 的 shell 里跑**：Terminal.app、SSH、launchd 托管进程都行。

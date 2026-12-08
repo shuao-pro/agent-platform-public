@@ -69,9 +69,26 @@ GW_TOKEN=${DSH_GATEWAY_TOKEN:-${GW_TOKEN:-}}
 BRIDGE_TOKEN=${DSH_BRIDGE_TOKEN:-${BRIDGE_TOKEN:-}}
 [[ -n $GW_TOKEN ]] || GW_TOKEN=$(rand_token)
 [[ -n $BRIDGE_TOKEN ]] || BRIDGE_TOKEN=$(rand_token)
-# 白名单默认只放行本机。跨机必须显式给（控制面 IP），否则 403 peer_not_allowed。
-GATEWAY_ALLOW=${DSH_GATEWAY_ALLOW:-127.0.0.1,::1}
-WIRE_ALLOW=${DSH_WIRE_ALLOW:-127.0.0.1,::1}
+# ---- 放行名单：环境变量 > 已装 plist 里的现值 > 本机回环 ------------------
+# 为什么读回 plist：重跑 install.sh 不该悄悄把放行范围收回成 127.0.0.1
+# —— 那会表现成「昨天还能连、今天突然 403」，而人不会想到是重装改的。
+# 反过来也不该无提示地放宽：只有环境变量显式给值才改，且会把来源打出来。
+prev_env() {  # prev_env <键> [plist]
+  local key=$1 file=${2:-$LA/local.dsh.agent.plist}
+  [[ -f $file ]] || return 0
+  plutil -extract "EnvironmentVariables.$key" raw -o - "$file" 2>/dev/null || true
+}
+GATEWAY_ALLOW=${DSH_GATEWAY_ALLOW:-$(prev_env DSH_GATEWAY_ALLOW)}
+GATEWAY_ALLOW=${GATEWAY_ALLOW:-127.0.0.1,::1}
+WIRE_ALLOW=${DSH_WIRE_ALLOW:-$(prev_env DSH_WIRE_ALLOW)}
+WIRE_ALLOW=${WIRE_ALLOW:-127.0.0.1,::1}
+if [[ -n ${DSH_GATEWAY_ALLOW:-} ]]; then
+  ALLOW_FROM="环境变量"
+elif [[ -f $LA/local.dsh.agent.plist ]] && [[ -n $(prev_env DSH_GATEWAY_ALLOW) ]]; then
+  ALLOW_FROM="沿用已装 plist"
+else
+  ALLOW_FROM="默认（只本机）"
+fi
 
 say() { print -r -- "== $*"; }
 die() { print -u2 "!! $*"; exit 1; }
@@ -104,6 +121,7 @@ fi
 say "repo       : $REPO"
 say "agent home : $AGENT_HOME"
 say "node id    : $NODE_ID"
+say "allow      : $GATEWAY_ALLOW  （$ALLOW_FROM）"
 
 # ---- 0. 前置检查 -----------------------------------------------------------
 [[ -d $REPO/core && -d $REPO/nodes/mac && -d $REPO/protocol ]] \
