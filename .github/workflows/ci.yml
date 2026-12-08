@@ -65,6 +65,11 @@ jobs:
       - name: i18n (zh/en)
         run: node core/test/i18n.mjs
 
+      # token 比较必须恒定时间，且「长度不同也不过」「没配 token 不等于放行」。
+      # 这条独立成 step：它挡的是安全回归，失败时不该藏在别的用例里。
+      - name: secure compare (constant-time token check)
+        run: node core/test/secure-compare.mjs
+
       # 「这个任务由哪个助手跑」是确定性的选择，不是运行期猜出来的：
       # 优先级、能力边界、声明表写坏时是否立刻拒绝，都在这一层钉住。
       - name: agent selection

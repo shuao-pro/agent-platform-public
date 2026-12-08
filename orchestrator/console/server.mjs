@@ -35,6 +35,7 @@ import { loadPlan, TERMINAL_STATUS, criticalPath, elapsedMs, runStats } from '..
 import { readLedgerFile } from '../../core/ledger.mjs';
 import { clientFromEnv } from '../../core/gateway-client.mjs';
 import { str, int, bool } from '../../core/config.mjs';
+import { anyMatches } from '../../core/secure-compare.mjs';
 import { createLogger } from '../../core/log.mjs';
 import { describePort } from '../../core/ports.mjs';
 import { parseArgs } from '../../core/args.mjs';
@@ -147,6 +148,10 @@ export function createConsole(opts = {}) {
     }
     const next = new Map();
     const invalid = [];
+    // 先把上一轮的条目按文件索引起来：循环里再对每个名字扫一遍 plans.values()
+    // 是 O(n²)，计划数量一多，每次刷新都在做无谓的二次遍历。
+    const byFile = new Map();
+    for (const p of plans.values()) byFile.set(p.file, p);
     for (const name of names) {
       const file = path.join(plansDir, name);
       let st;
@@ -156,7 +161,7 @@ export function createConsole(opts = {}) {
         continue;
       }
       if (!st.isFile()) continue;
-      const known = [...plans.values()].find((p) => p.file === file);
+      const known = byFile.get(file);
       if (known && known.mtimeMs === st.mtimeMs) {
         next.set(known.id, known);
         continue;
@@ -199,7 +204,25 @@ export function createConsole(opts = {}) {
     return path.join(stateDir, id + '.json');
   }
 
-  const readLedger = (id) => readLedgerFile(stateDir, id);
+  // 台账缓存：一个计划一个 JSON 文件。watch 每秒 stat 一遍，/api/plans 又要为
+  // 每个计划各读一次；mtime + size 没变就不必重新读盘、重新 parse。
+  // 只缓存「读出来的快照」，不缓存写入——台账归编排器所有，控制台只读。
+  const ledgerCache = new Map();
+  function readLedger(id) {
+    const file = ledgerPath(id);
+    let st;
+    try {
+      st = fs.statSync(file);
+    } catch {
+      ledgerCache.delete(id);
+      return readLedgerFile(stateDir, id);
+    }
+    const hit = ledgerCache.get(id);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.value;
+    const value = readLedgerFile(stateDir, id);
+    ledgerCache.set(id, { mtimeMs: st.mtimeMs, size: st.size, value });
+    return value;
+  }
 
   function rowsOf(entry, ledger) {
     const st = (ledger && ledger.doc && ledger.doc.tasks) || {};
@@ -452,6 +475,10 @@ export function createConsole(opts = {}) {
   }
 
   // ── 静态文件 ────────────────────────────────────────────────────────────
+  // no-store 是给浏览器的（改完刷新就要看到），服务端仍可按 mtime + size
+  // 命中内存副本：否则每次刷新都同步重读 app.js（上千行）。
+  const staticCache = new Map();
+
   function sendStatic(ctx, rel) {
     const file = resolveInside(STATIC_DIR, rel);
     if (!file) throw new HttpError(404, { error: 'not_found', path: rel });
@@ -463,17 +490,31 @@ export function createConsole(opts = {}) {
     }
     if (!st.isFile()) throw new HttpError(404, { error: 'not_found', path: rel });
     const ext = path.extname(file).slice(1).toLowerCase();
-    ctx.bytes(200, fs.readFileSync(file), {
+    let cached = staticCache.get(file);
+    if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
+      cached = { mtimeMs: st.mtimeMs, size: st.size, body: fs.readFileSync(file) };
+      staticCache.set(file, cached);
+    }
+    const headers = {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       // 没有构建步骤：改完刷新就该看到，缓存只会让人以为改错了。
       'Cache-Control': 'no-store',
-    });
+    };
+    // HTML 走一份最紧的 CSP：脚本只允许同源文件（前端零依赖、无内联脚本），
+    // 样式允许内联（骨架用 style 属性写列宽）。其余资源只认同源。
+    if (ext === 'html') {
+      headers['Content-Security-Policy'] =
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+      headers['X-Frame-Options'] = 'DENY';
+    }
+    ctx.bytes(200, cached.body, headers);
   }
 
   // ── 路由 ────────────────────────────────────────────────────────────────
   function authOk(ctx) {
     if (!token) return true;
-    return ctx.query.get('token') === token || ctx.req.headers['x-console-token'] === token;
+    // 恒定时间比较：token 的正确长度与前缀不应从响应耗时里读出来。
+    return anyMatches([ctx.query.get('token'), ctx.req.headers['x-console-token']], token);
   }
 
   async function handler(ctx) {

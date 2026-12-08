@@ -261,6 +261,12 @@ node deploy/check.mjs          # prints TLS on that line when the wire is encryp
 
 The allowlist contains only `127.0.0.1` and `::1` by default: the first cross-machine call gets a 403 `peer_not_allowed`. That is deliberate — add the peer to `allow` (or set `DSH_GATEWAY_ALLOW`) and it works. Over the tailnet, use the hostname rather than the IP so the certificate SAN matches.
 
+## Security and contributing
+
+- The execution port runs shell by design: its boundary is an **IP allowlist plus a Bearer token**, not a sandbox. If a non-loopback peer is allowed while no token is set, the node prints a clear warning at startup. See [SECURITY.md](./SECURITY.md).
+- Tokens are compared in constant time; every response carries `nosniff` / `no-referrer`, and the console HTML adds a CSP.
+- Want to help? Start with the five hard constraints and the pre-commit checklist in [CONTRIBUTING.md](./CONTRIBUTING.md).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

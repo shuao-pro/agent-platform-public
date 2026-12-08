@@ -96,7 +96,13 @@ export function serve({ host = '127.0.0.1', port = 0, name = 'server', log, maxB
         if (ctx.sent) return;
         ctx.sent = true;
         const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body === undefined ? '' : body), 'utf8');
-        const h = Object.assign({ 'Content-Length': String(buf.length) }, headers || {});
+        const h = Object.assign({
+          'Content-Length': String(buf.length),
+          // 所有响应默认带上：不猜 MIME（防把上传内容当脚本执行），
+          // 不外泄来源地址（控制台 token 可能在 ?token= 里，别顺着 Referer 漏出去）。
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+        }, headers || {});
         try {
           res.writeHead(status, h);
           res.end(buf);

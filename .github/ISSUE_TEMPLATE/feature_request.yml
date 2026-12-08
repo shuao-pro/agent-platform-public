@@ -1,0 +1,37 @@
+name: 功能建议
+description: 想要一个新的能力或改进
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 现在卡在哪
+      description: 描述场景与当前的绕行方式，而不是直接给方案。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望它怎么工作
+    validations:
+      required: true
+  - type: dropdown
+    id: layer
+    attributes:
+      label: 大概属于哪一层
+      options:
+        - protocol（协议 / schema / 状态机）
+        - core（两端共用逻辑）
+        - nodes（执行节点）
+        - orchestrator（控制面调度 / 观察）
+        - console（控制台前端）
+        - sdk / cli（对外入口）
+        - 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+    validations:
+      required: false

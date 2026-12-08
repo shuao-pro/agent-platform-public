@@ -230,7 +230,7 @@ node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）
 ```
 
-共三十项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十九项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
+共三十一项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中三十项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
 
 ## 语言
 
@@ -258,6 +258,13 @@ node deploy/check.mjs          # 传输加密时这一行会写 TLS
 ```
 
 放行名单默认只含 `127.0.0.1` 与 `::1`：跨机第一次连会拿到 403 `peer_not_allowed`，这是设计如此 —— 把对方地址写进 `allow`（或设 `DSH_GATEWAY_ALLOW`）即可。走 tailnet 就把 tailnet 地址写进去，CN 用域名、不要用 IP，证书 SAN 要对得上。
+
+## 安全与贡献
+
+- 执行口本身就能跑 shell：它的边界是 **IP 允许名单 + Bearer token**，不是沙箱。
+  放行非回环地址却没设 token 时，节点启动会打印明确警告。详见 [SECURITY.md](./SECURITY.md)。
+- token 比较走恒定时间；所有响应默认带 `nosniff` / `no-referrer`，控制台 HTML 带 CSP。
+- 想一起改：先看 [CONTRIBUTING.md](./CONTRIBUTING.md) 的五条硬约束与提交前检查清单。
 
 ## License
 

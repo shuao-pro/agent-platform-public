@@ -27,6 +27,7 @@ import { resolvePatch } from '../../core/agents.mjs';
 import { sseStream } from '../../core/sse.mjs';
 import { describeServerTls, serverTls } from '../../core/tls.mjs';
 import { selfNode } from '../../core/nodes.mjs';
+import { anyMatches } from '../../core/secure-compare.mjs';
 import { CANCELLED, COMPLETED, FAILED, QUEUED, RUNNING, VERIFYING, Store, TERMINAL, now } from './store.mjs';
 import { snapshotArtifacts } from './artifacts.mjs';
 // worktree 的建/删/列只走 core/worktree.mjs：节点和控制面各自拼 git 命令，
@@ -138,7 +139,8 @@ function peerOk(ctx, allow, expected) {
   if (!allow.has(ip)) throw new HttpError(403, { error: 'peer_not_allowed', ip });
   const wants = (Array.isArray(expected) ? expected : [expected === undefined ? TOKEN : expected]).filter(Boolean);
   if (!wants.length) return;
-  if (!wants.includes(tokenOf(ctx))) throw new HttpError(401, { error: 'bad_token' });
+  // 恒定时间比较：执行口一旦放行就是任意 shell，token 不能靠响应耗时逐字节试出来。
+  if (!anyMatches(tokenOf(ctx), wants)) throw new HttpError(401, { error: 'bad_token' });
 }
 
 function isCancelled(taskId) {
@@ -862,6 +864,12 @@ async function main() {
     log.warn('plaintext transport', { hint: 'run deploy/certs.mjs, then set DSH_TLS_CERT/DSH_TLS_KEY/DSH_TLS_REQUIRE=1' });
   }
   if (!ALLOW.has('127.0.0.1')) log.warn('allowlist without loopback', { allow: Array.from(ALLOW) });
+  // 放行了非回环地址却没设 token：同网段任何一台机器都能调执行口跑 shell。
+  // 不硬性拒绝（老部署可能就是无 token 的局域网直连），但必须在启动时吼出来。
+  const exposed = [...new Set([...ALLOW, ...WIRE_ALLOW])].filter((ip) => ip !== '127.0.0.1' && ip !== '::1' && ip !== 'localhost');
+  if (exposed.length && !TOKEN) {
+    log.warn('non-loopback peer allowed without DSH_GATEWAY_TOKEN: execution is unauthenticated', { allow: exposed });
+  }
   log.info('allowlist', { allow: Array.from(ALLOW).join(','), hint: 'DSH_GATEWAY_ALLOW 或 nodes.json 的 allow 字段' });
   const servers = [api];
 
