@@ -233,6 +233,16 @@ async function main() {
   ok(seen.upload === 1 && seen.exec === 1, '执行口通道调用了 /upload 与 /exec 各一次', JSON.stringify(seen));
   ok(/UNPACKED core nodes protocol/.test(auto.out), '解包输出被原样打印出来');
   ok(/通道 执行口 /.test(auto.out), '打印了用的是哪条通道');
+  /**
+   * 打包产物必须落在仓库外：GNU tar 在被归档的目录里写输出文件会报
+   * "file changed as we read it" 并 exit 1 —— Windows 的 bsdtar 容忍，CI 的 tar 不容忍。
+   */
+  const strays = fs.readdirSync(REPO).filter((f) => /\.tgz$/.test(f));
+  ok(strays.length === 0, '打包产物不落在仓库里', JSON.stringify(strays));
+  const leftInParent = fs
+    .readdirSync(path.dirname(REPO))
+    .filter((f) => /\.(agent-platform|agent-platform-public)-push-\d+\.tgz$/.test(f));
+  ok(leftInParent.length === 0, '临时包用完就删', JSON.stringify(leftInParent));
   stub.close();
 
   // 令牌不对时必须说「鉴权」，不能说「连不上」——否则人会去查网线

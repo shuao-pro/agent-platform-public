@@ -38,6 +38,23 @@ const quiet = () => {
   return { debug: noop, info: noop, warn: noop, error: noop, child: () => quiet() };
 };
 
+/**
+ * fetch 的「bad port」名单（WHATWG fetch 规范）：Node 的 fetch 会直接拒发。
+ * 临时端口是操作系统挑的，Windows 的临时端口范围是 49152–65535，但老配置
+ * 会从 1024 起，偶尔正好落在 6000 / 6665–6669 / 10080 上 —— 那时整条用例
+ * 会以 "fetch failed: bad port" 崩掉，看着像控制台坏了，其实是端口运气差。
+ * 碰上就换一个端口重来，这是环境噪声，不该让断言语义去迁就它。
+ */
+const BAD_PORTS = new Set([1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080]);
+async function startUsable(opts) {
+  for (let i = 0; i < 6; i++) {
+    const inst = await startConsole(opts);
+    if (!BAD_PORTS.has(inst.port)) return inst;
+    await inst.close();
+  }
+  throw new Error('连续 6 次都分配到 fetch 拒发的端口，换台机器再试');
+}
+
 // 桩网关：控制台的任何一次探测都得到「节点不在」，不会真的连 192.168.x.x。
 const stubGateway = {
   url: 'http://stub.invalid:0',
@@ -88,7 +105,7 @@ fs.writeFileSync(path.join(stateDir, PLAN_ID + '.json'), JSON.stringify({
 const OUT = path.join(artifactDir, PLAN_ID, 'build', 'out.txt');
 fs.writeFileSync(OUT, 'hello from build\n');
 
-const app = await startConsole({
+const app = await startUsable({
   host: '127.0.0.1',
   port: 0, // 临时端口：CI 上 8790 可能被占，也不该跟开发中的控制台抢
   plansDir,
@@ -236,7 +253,7 @@ for (const [label, bindHost, wantsRun] of [
   ['绑 0.0.0.0：即使调用方要求开，运行入口也只读', '0.0.0.0', true],
   ['绑 127.0.0.1：运行入口开放', '127.0.0.1', true],
 ]) {
-  const app = await startConsole({
+  const app = await startUsable({
     host: bindHost,
     port: 0,
     plansDir,
@@ -294,7 +311,7 @@ await okAsync('端口被占时 CLI 报出占用者并退出 1', async () => {
 });
 
 // 鉴权是另一个实例的事：CONSOLE_TOKEN 一旦设了，所有 /api/* 都关门。
-const guarded = await startConsole({
+const guarded = await startUsable({
   host: '127.0.0.1',
   port: 0,
   plansDir,

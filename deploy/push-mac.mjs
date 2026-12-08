@@ -245,7 +245,12 @@ function tarBin() {
 }
 
 function pack() {
-  const out = path.join(ROOT, '.push-mac.tgz');
+  /**
+   * 包放在仓库外的同级目录：GNU tar 在被归档的目录里写输出文件会报
+   * "file changed as we read it" 并以 1 退出（Windows 的 bsdtar 容忍，Linux 不容忍），
+   * 于是「打包」这一步会在 CI 上失败而在本机看着正常。放到外面谁都不抱怨。
+   */
+  const out = path.join(path.dirname(ROOT), '.' + path.basename(ROOT) + '-push-' + process.pid + '.tgz');
   execFileSync(
     tarBin(),
     [
@@ -254,7 +259,6 @@ function pack() {
       '--exclude=.git',
       '--exclude=runtime',
       '--exclude=node_modules',
-      '--exclude=./.push-mac.tgz',
       '--exclude=./*.tgz',
       // Electron 在 cwd 落盘的字面路径缓存（约 1 MB 系统 db），不属于仓库内容
       '--exclude=./%SystemDrive%',
@@ -267,7 +271,18 @@ function pack() {
   );
   const size = fs.statSync(out).size;
   log('打包 ' + Math.round(size / 1024) + ' KB → ' + path.basename(out));
-  return { file: out, size };
+  return {
+    file: out,
+    size,
+    /** 送完就删：这是临时产物，不该留在任何人的工作目录里。 */
+    cleanup: () => {
+      try {
+        fs.rmSync(out, { force: true });
+      } catch {
+        /* 删不掉不影响部署结论 */
+      }
+    },
+  };
 }
 
 async function main() {
@@ -279,8 +294,16 @@ async function main() {
   if (!up.ok) throw new Error('节点不可达：' + (up.why || '未知原因'));
   log('通道可达 ' + (up.ms || 0) + 'ms');
 
-  const { file, size } = pack();
+  const { file, size, cleanup } = pack();
+  try {
+    await push(t, file, size, t0);
+  } finally {
+    cleanup();
+  }
+}
 
+/** 打包之后的全流程。单独成函数，好让临时包一定有 finally 收尾。 */
+async function push(t, file, size, t0) {
   // ---- 1. 上传整包 -------------------------------------------------------
   const remote = '/tmp/dsh-push-' + Date.now() + '.tgz';
   const sent = await t.up(remote, file, size);
