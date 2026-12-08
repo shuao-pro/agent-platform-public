@@ -314,7 +314,7 @@ export function openEventStream(url, { headers = {}, onEvent, onOpen, onError, t
         res.on('error', (e) => finish({ error: e.code || e.message }));
       },
     );
-    // 指纹校验：这条流以前只把 pin 收下却从不校验，等于心跳在裸奔。
+    // 指纹校验：pin 收下就必须真校验，否则等于心跳在裸奔。
     attachPinCheck(req, pin, (bad) => finish({ error: bad }));
     req.on('error', (e) => finish({ error: e.code || e.message }));
     req.end();

@@ -188,8 +188,8 @@ await ok('run 遇到未结束的台账会拒绝，并指向 resume', async () =>
 // 这个用例要真的把编排器跑起来（存档发生在派发之前，只能靠真跑验证），
 // 所以计划必须是**全本地**的：写一份只含一个 local_shell 任务的临时计划，
 // 而不是复用 plans/ 里的 demo-pipeline —— 它的任务全是 shell，要连执行节点。
-// 以前这条用例在本机很快（节点就在旁边），换成没有节点的机器就会一路重试到
-// max_runtime_s（600s），测试挂死而输出全是 ok：和环境强耦合的假绿。
+// 换成没有节点的机器，它会一路重试到 max_runtime_s（600s），测试挂死而输出
+// 全是 ok —— 和环境强耦合的假绿。
 const guardPlan = path.join(guardDir, 'guard-plan.json');
 fs.writeFileSync(guardPlan, JSON.stringify({
   plan_id: 'demo-pipeline',

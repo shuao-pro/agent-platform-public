@@ -3,10 +3,9 @@
  *
  * 控制面（Windows 的 local_dsh）和执行节点（Mac 的 dsh_next）都需要：
  * 起子进程 → initialize → session/new → session/prompt → 收流 → 关会话。
- * 这段逻辑以前在 localruntime.mjs 和 node-mac/gateway.py 的 AcpRuntime 里
- * 各写一遍，行为容易漂移；现在只有这一份。
+ * 两端共用这一份实现：各写一遍必然漂移。
  *
- * 三条踩过的坑写进实现里：
+ * 三条容易错的写进实现里：
  *   1. Windows 上 node 不能 spawn .cmd（EINVAL），所以统一 spawn node + lib/bin.js。
  *   2. 最小环境里 APPDATA/HOME 可能为空，path.join 会拼出相对路径 → 子进程瞬退，
  *      唯一症状是 60 秒后 "acp timeout: initialize"。所以入口按候选列表探测，

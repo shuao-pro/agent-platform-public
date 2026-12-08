@@ -80,8 +80,8 @@ function freePort() {
  * 占住「一段连续的空闲端口」，返回 { base, ports, close }。
  *
  * 为什么不是「先探一个空闲端口再往后占 21 个」：base+20 很可能正被别的进程用着，
- * 那样整段就占不下来（本地真踩过：EADDRINUSE 127.0.0.1:4183）。所以这里是
- * 从一段随机起点试着连续绑，绑不上就把已经绑上的全数关掉、换个起点重来。
+ * 那样整段就占不下来。所以这里是从一段随机起点试着连续绑，绑不上就把已经
+ * 绑上的全数关掉、换个起点重来。
  */
 async function holdBlock(count) {
   const listen = (port) => new Promise((resolve, reject) => {
@@ -257,7 +257,7 @@ await ok('真启动：/api/meta 能答，收到终止信号后端口释放', asy
   let used = port;
   try {
     // 等启动器自己说「就绪」，不要等我们的探测先成功：probe 走的是同一条 /api/meta，
-    // 它先返回时六行还没打印完，断言就会读到半截输出（真踩过 —— 端口 14001 那条）。
+    // 它先返回时六行还没打印完，断言就会读到半截输出。
     await waitFor(() => /Ctrl\+C to stop/.test(out), 25000, 'the launcher to print its ready block');
     const m = out.match(/http:\/\/127\.0\.0\.1:(\d+)\//);
     assert.ok(m, '就绪块里应该有地址，实际输出：' + out.slice(0, 400));

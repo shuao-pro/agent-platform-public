@@ -71,8 +71,7 @@ async function pickPort(want, host, span = PORT_SPAN) {
     const p = want + i;
     if (await canBind(p, host)) return { port: p, skipped };
     // 只查第一个被占端口的占用者：调用方也只打印第一个，而查一次在 Windows 上
-    // 是 netstat + powershell 两次进程启动 —— 20 个端口全查就是几十秒（真踩过：
-    // 「整段端口都被占」这条用例跑了 47 秒）。
+    // 是 netstat + powershell 两次进程启动 —— 20 个端口全查就是几十秒。
     let owner = '';
     if (skipped.length === 0) {
       try {
@@ -245,7 +244,7 @@ async function cmdCheck(opts) {
   const fails = rows.filter((r) => r.level === 'fail').length;
   if (opts.json) {
     // port 是「真的会用哪个」，requested 才是命令行给的那个：被占用时会换端口，
-    // 只报 requested 的机器消费者会以为服务在它上面（真踩过）。
+    // 只报 requested 的机器消费方会以为服务在它上面。
     console.log(JSON.stringify({ ok: fails === 0, rows, port: pick.port, requested: opts.port, host: opts.host }, null, 2));
     return fails ? 1 : 0;
   }

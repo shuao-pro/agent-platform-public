@@ -110,7 +110,7 @@ export class GatewayClient {
     return this.must('GET', '/list_tasks?limit=' + (limit || 20));
   }
 
-  /** Worker 注册表：谁在跑、最后心跳什么时候。以前只能靠 ps 猜。 */
+  /** Worker 注册表：谁在跑、最后心跳什么时候。 */
   listWorkers() {
     return this.must('GET', '/list_workers');
   }

@@ -86,8 +86,8 @@ ok('仓库里每个计划都能通过 Python 侧的 L2 校验', () => {
 });
 
 ok('计划文件用的是协议字段 task_id（不是内部 id）', () => {
-  // 这条钉住的是「数据符合契约」：以前 13 个计划都写 id，靠 core/plan.mjs 的 readPlan
-  // 静默改名才对得上 schema——任何不经 readPlan 的消费者（Python、外部工具、文档）都会看到全盘非法。
+  // 这条钉住的是「数据符合契约」：计划里写内部字段 id、靠 core/plan.mjs 的 readPlan
+  // 静默改名才对得上 schema，会让任何不经 readPlan 的消费者（Python、外部工具、文档）看到全盘非法。
   for (const f of plans) {
     const doc = JSON.parse(fs.readFileSync(path.join(plansDir, f), 'utf8'));
     for (const t of doc.tasks || []) {

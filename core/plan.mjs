@@ -45,8 +45,7 @@ export function readPlan(file) {
  */
 export function validatePlan(doc, proto) {
   // 容忍两种调用形态：协议模块对象 {parse}，或裸的 parse 函数本身。
-  // 两种写法在仓库里都出现过，而传错形态不会报错 —— 它静默降级成结构性检查，
-  // 于是「协议 strict 校验」变成一句空话（这条坑是 2026-12-08 重构时踩出来的）。
+  // 传错形态不会报错 —— 它静默降级成结构性检查，于是「协议 strict 校验」变成一句空话。
   if (typeof proto === 'function') proto = { parse: proto };
   if (!proto || typeof proto.parse !== 'function') {
     const errors = [];

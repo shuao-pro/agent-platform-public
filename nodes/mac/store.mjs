@@ -63,8 +63,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   agent_profile TEXT,
   agent_patch TEXT
 );
--- Worker 注册表：以前 /register_worker 只回一个 uuid 就扔了，问「这台机器现在
--- 有几个 worker、最后心跳什么时候」只能靠 ps。落库之后 /list_workers 能直接答。
+-- Worker 注册表：只回一个 uuid 就扔掉的话，问「这台机器现在有几个 worker、
+-- 最后心跳什么时候」只能靠 ps。落库之后 /list_workers 能直接答。
 CREATE TABLE IF NOT EXISTS workers (
   worker_id TEXT PRIMARY KEY,
   node_id TEXT NOT NULL,

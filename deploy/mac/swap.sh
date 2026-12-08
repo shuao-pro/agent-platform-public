@@ -8,7 +8,7 @@
 #
 # 为什么需要它：install.sh 会 bootout 再 bootstrap。通过节点自己的执行口
 # （8767 / 8765 / tailscale 8443）跑时，bootout 会把承载命令的进程组一起
-# 杀掉，安装就停在「切换服务」那一步（踩过三次）。swap.sh 用三件事绕开：
+# 杀掉，安装就停在「切换服务」那一步。swap.sh 用三件事绕开：
 #   1. 先 detach 到独立 session —— 重启服务杀不到自己
 #   2. 先在备用端口把新代码真跑起来，健康了才动 app/
 #   3. 只 kickstart（保持 launchd 注册），不用 bootout；不过健康检查就回滚

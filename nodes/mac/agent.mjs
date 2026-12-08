@@ -6,8 +6,8 @@
  *   8767  直连执行口   （网线直连时用，只认 IP 白名单 + Bearer）
  *   8765  本机执行口   （只绑 127.0.0.1，由 tailscale serve 8443 暴露）
  *
- * 三个口共用一个进程、一个台账、一个 worker 池 —— 以前是三个 Python 服务
- * 各自一套日志和生命周期，装/升级/排障都要三遍。
+ * 三个口共用一个进程、一个台账、一个 worker 池 —— 分成三个服务就是三套日志
+ * 和生命周期，装/升级/排障都要三遍。
  *
  * 状态机、错误分类、事件 id 全部遵循 protocol/：节点只报告事实，
  * 「哪些错能重试」由协议层的 classifyError 决定，节点不自带名单。
@@ -62,8 +62,8 @@ const SELF_ENTRY = SELF ? SELF.entry : {};
 const selfPath = (p) => (p ? (path.isAbsolute(p) ? p : path.resolve(SELF.dir, p)) : undefined);
 
 /**
- * 白名单默认只放行本机。以前默认里钉着某个内网地址，等于「出厂就信任某个
- * 局域网地址」—— 换网段之后那台机器不存在，真控制面反而被 403。
+ * 白名单默认只放行本机。默认里钉一个具体地址，等于「出厂就信任某个局域网地址」
+ * —— 换网段之后那台机器不存在，真控制面反而被 403。
  * 跨机必须显式放行，启动日志会把对方 IP 该填什么打出来。
  */
 const ALLOW = new Set(csv('DSH_GATEWAY_ALLOW', SELF_ENTRY.allow || ['127.0.0.1', '::1']));
@@ -573,8 +573,8 @@ async function apiHandler(ctx) {
     return;
   }
 
-  // Worker 注册：以前这里只回一个 uuid 就扔了，问「这台机器上有几个 worker、
-  // 最后心跳什么时候」只能靠 ps。现在落库，/list_workers 直接答。
+  // Worker 注册：只回一个 uuid 就扔掉的话，问「这台机器上有几个 worker、
+  // 最后心跳什么时候」只能靠 ps。落库之后 /list_workers 直接答。
   if (ctx.method === 'POST' && ctx.path === '/register_worker') {
     const body = await ctx.json();
     const workerId = String(body.worker_id || crypto.randomUUID().replace(/-/g, ''));
@@ -677,7 +677,7 @@ async function apiHandler(ctx) {
     }
     if (existing && TERMINAL.includes(existing.status) && !body.rerun) {
       // 已经结束的 task_id 再次提交：默认不再执行（重跑必须显式 rerun:true）。
-      // 以前这里会掉到 INSERT 撞主键报 500 —— 重放请求不该把节点打成 500。
+      // 掉到 INSERT 会撞主键报 500 —— 重放请求不该把节点打成 500。
       ctx.send(200, {
         task_id: taskId,
         status: existing.status,

@@ -2,9 +2,8 @@
 /**
  * 节点命令行工具 —— 一个入口覆盖手动排查与验收。
  *
- * 以前是 gwclient.mjs（手动调接口）和 gw-accept.mjs（接口验收）两个脚本，
- * 各自硬编码 URL/TOKEN；现在统一走 core/gateway-client.mjs，配置只从
- * GW_URL / GW_TOKEN 来。
+ * 手动排查与接口验收共用一个入口：都走 core/gateway-client.mjs，
+ * 地址与令牌只从 nodes.json / 环境变量来。
  *
  *   node orchestrator/cli.mjs health
  *   node orchestrator/cli.mjs submit "<prompt>" [runtime] [timeout_s]

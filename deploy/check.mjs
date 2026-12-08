@@ -27,8 +27,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
 /**
  * 地址、令牌、证书一律走 core/nodes.mjs：环境变量 > nodes.json > 本机默认。
- * 这个脚本以前把内网 IP、网关令牌、桥令牌写死在源码里，等于把某个人的
- * 网络拓扑当成了产品默认值 —— 换一台机器跑就全错，还会被误当成「检查通过」。
+ * 写死在源码里等于把某个人的网络拓扑当成产品默认值 —— 换一台机器跑就全错，
+ * 还会被误当成「检查通过」。
  */
 let CONF;
 try {
@@ -119,7 +119,7 @@ line(health.status === 200 && h.ok === true, t("执行节点 /health", "executio
 line((h.workers || 0) > 0, t("执行节点 workers", "execution node workers"), String(h.workers));
 /**
  * 传输层。明文不算失败（单机与局域网里很常见），但必须打出来 ——
- * 「网线通道是明文」这件事以前只写在 README 的已知限制里，跑检查的人看不到。
+ * 只写在文档里，跑检查的人看不到。
  */
 if (h.tls && h.tls.enabled) line(true, t("传输加密", "transport encryption"), "https · " + (h.tls.alt || ""));
 else console.log("INFO " + t("传输加密", "transport encryption").padEnd(28) + t("明文 http（加密：node deploy/certs.mjs 然后给节点设 DSH_TLS_CERT/DSH_TLS_KEY）", "plain http (encrypt: node deploy/certs.mjs, then set DSH_TLS_CERT/DSH_TLS_KEY on the node)"));

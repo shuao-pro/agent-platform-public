@@ -201,7 +201,7 @@ try {
     ok(badPinConcurrent.every((r) => r.status === 0 && r.error === 'cert_pin_mismatch'),
       '并发下 pin 不对仍然每一路都被断（不许「第一路验过就全放行」）');
 
-    // ── 事件流也校验指纹（以前 pin 收下却是死参数）────────────────────
+    // ── 事件流也校验指纹（pin 不能是死参数）──────────────────────────
     const evBadPin = await withEnvAsync({ GW_CA: CA, GW_INSECURE: undefined }, () => new Promise((resolve) => {
       const stream = openEventStream(base + '/health', {
         pin: 'c'.repeat(64),

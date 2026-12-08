@@ -6,7 +6,7 @@
  *   node orchestrator/validate-plans.mjs --verbose  # 顺带打印 id/任务数/路由
  *
  * CI 里跑这一条，就能挡住「PR 塞进一个协议不认的计划」——
- * 以前只有 orchestrator 真去跑的时候才会 exit 2。
+ * 否则要到 orchestrator 真去跑的时候才会 exit 2。
  */
 import fs from 'node:fs';
 import path from 'node:path';
