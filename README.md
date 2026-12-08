@@ -217,7 +217,7 @@ node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）
 | | 唯一来源 | 说明 |
 |---|---|---|
 | 地址 · 令牌 · 放行 | `nodes.json`（默认 `$DSH_AGENT_HOME/nodes.json`） | 优先级：环境变量 `GW_URL`/`GW_TOKEN` > 清单条目 > 本机默认 `127.0.0.1:8800`。文件里只写 `token_env` 指到哪一枚令牌，别把令牌提交进仓库 |
-| 证书与 TLS 参数 | `core/tls.mjs` | 三个监听口（8800 / 8767 / 8765）共用一份；`DSH_TLS_REQUIRE=1` 却没有证书时直接失败，不静默退成明文 |
+| 证书与 TLS 参数 | `core/tls.mjs` | 两个对外口（8800 API / 8767 直连）共用一份；`DSH_TLS_REQUIRE=1` 却没有证书时直接失败，不静默退成明文。8765 只绑 127.0.0.1，本机环回不加密（tailscale serve 在前终结 TLS） |
 | 证书从哪来 | `deploy/certs.mjs` | openssl 生成本地 CA + 叶子证书（SAN 自动收本机域名与地址），末尾打印两端要填的片段 |
 
 ```bash

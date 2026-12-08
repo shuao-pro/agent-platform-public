@@ -410,7 +410,7 @@ ap test lease
 | `GW_CA` / `DSH_TLS_CA` | 信哪张 CA（服务端或自签 CA 的证书）；不设时用系统信任库 |
 | `GW_PIN` | 证书指纹（sha256，可带冒号/大写）。只配 pin 不配 CA 会先以 `cert_untrusted` 失败——pin 不是「跳过证书校验」的开关 |
 | `GW_INSECURE` | `1` 时客户端不校验证书。仅用于临时排障 |
-| `DSH_TLS_CERT` / `DSH_TLS_KEY` | 服务端证书与私钥（三个监听口共用，只有 `core/tls.mjs` 读） |
+| `DSH_TLS_CERT` / `DSH_TLS_KEY` | 服务端证书与私钥（8800 与 8767 共用，只有 `core/tls.mjs` 读；8765 只绑回环，保持明文） |
 | `DSH_TLS_REQUIRE` | `1` 时没有证书就启动失败，绝不静默退成明文 |
 | `DSH_TLS_CLIENT_CA` | 设了就开双向 TLS（要求客户端出示证书） |
 | `DSH_TLS_MIN_VERSION` | 最低 TLS 版本，默认 `TLSv1.2` |

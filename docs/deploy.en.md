@@ -48,7 +48,7 @@ The script is **idempotent**; re-running it performs an upgrade. In order, it do
    `app/` is the installation package, `state/` is the data — an upgrade replaces only `app/`, leaving the ledger and logs untouched.
 4. **Full `node --check`** + protocol-layer self-test (it really imports `semantic.mjs` once and parses one task).
 5. Use `sed` to render `deploy/plists/local.dsh.{agent,llmbridge}.plist` into `~/Library/LaunchAgents/`, then `plutil -lint` each one.
-6. **Transport encryption**: `DSH_TLS=1` by default; if certificates are missing it calls `deploy/certs.mjs` to generate a CA plus leaf certificate into `$AGENT_HOME/certs`, and writes `DSH_TLS_CERT` / `DSH_TLS_KEY` / `DSH_TLS_REQUIRE=1` into the plist (all three listening ports share this one set).
+6. **Transport encryption**: `DSH_TLS=1` by default; if certificates are missing it calls `deploy/certs.mjs` to generate a CA plus leaf certificate into `$AGENT_HOME/certs`, and writes `DSH_TLS_CERT` / `DSH_TLS_KEY` / `DSH_TLS_REQUIRE=1` into the plist (8800 and 8767 share this one set; 8765 binds 127.0.0.1 only and stays plaintext on the loopback hop).
 7. `bootout` the legacy Python services (`gateway` / `wirecmd` / `cmdserver`, if present) and delete their plists, then `bootstrap` the two new services.
 8. Four health checks (over https with `--cacert` when TLS is on) + print `INSTALL_OK`, then print a snippet you can paste straight into the control plane's `nodes.json`.
 
@@ -305,7 +305,8 @@ and Tailscale drops offline immediately (measured: curl times out at 21s, peer o
 
 ## Transport Encryption (TLS)
 
-All three listening ports can serve HTTPS from one shared certificate.
+The two external ports (8800 task API, 8767 direct execution) can both serve HTTPS from one shared certificate.
+The 8765 local execution port **deliberately stays plaintext**: it binds `127.0.0.1` only, and `tailscale serve` terminates TLS in front of it before forwarding plaintext in — a loopback hop is not a cable, and wrapping it in another certificate only makes the tailscale setup more fragile.
 
 ```bash
 node deploy/certs.mjs                      # CA + leaf certificate → $DSH_AGENT_HOME/certs

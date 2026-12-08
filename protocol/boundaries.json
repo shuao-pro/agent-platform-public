@@ -404,7 +404,7 @@
     },
     {
       "id": "R32",
-      "claim": "三个监听口共用一份 TLS 参数：各自读一遍环境变量，迟早出现 8800 是 https、8767 还是明文（证书路径只由 core/tls.mjs 读）",
+      "claim": "对外两个监听口共用一份 TLS 参数：各自读一遍环境变量，迟早出现 8800 是 https、8767 还是明文（证书路径只由 core/tls.mjs 读；8765 只绑回环，保持明文）",
       "path": "nodes/mac/agent.mjs",
       "pattern": "process\\.env\\.DSH_TLS_(CERT|KEY)",
       "must": "absent"

@@ -48,7 +48,7 @@ DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # 放行控制面（示�
    `app/` 是安装包，`state/` 是数据——升级只换 `app/`，台账和日志不动。
 4. **全量 `node --check`** + 协议层自检（真的 import 一次 `semantic.mjs` 并 parse 一条 task）。
 5. 用 `sed` 渲染 `deploy/plists/local.dsh.{agent,llmbridge}.plist` 到 `~/Library/LaunchAgents/`，逐个 `plutil -lint`。
-6. **传输加密**：默认 `DSH_TLS=1`，缺证书就调 `deploy/certs.mjs` 生成 CA + 叶子证书到 `$AGENT_HOME/certs`，把 `DSH_TLS_CERT` / `DSH_TLS_KEY` / `DSH_TLS_REQUIRE=1` 写进 plist（三个监听口共用这一份）。
+6. **传输加密**：默认 `DSH_TLS=1`，缺证书就调 `deploy/certs.mjs` 生成 CA + 叶子证书到 `$AGENT_HOME/certs`，把 `DSH_TLS_CERT` / `DSH_TLS_KEY` / `DSH_TLS_REQUIRE=1` 写进 plist（8800 与 8767 共用这一份；8765 只绑 127.0.0.1，本机环回保持明文）。
 7. `bootout` 掉旧的四个 Python 服务（`gateway` / `wirecmd` / `cmdserver`，如果存在）并删其 plist，然后 `bootstrap` 两个新服务。
 8. 四项健康检查（装了 TLS 就带 `--cacert` 探 https）+ 打印 `INSTALL_OK`，最后打印一段可直接贴进控制面 `nodes.json` 的片段。
 
@@ -306,7 +306,9 @@ Tailscale 直接掉线（实测过：curl 21s 超时、peer online=false）。
 
 ## 传输加密（TLS）
 
-三个监听口都能走 HTTPS，一份证书三处共用。
+对外两个口（8800 任务 API、8767 直连执行）都能走 HTTPS，一份证书两处共用。
+8765 本机执行口**故意保持明文**：它只绑 `127.0.0.1`，跨机流量由 `tailscale serve` 在前面终结 TLS，
+再以明文转发进来——本机环回不是网线，给它套一层证书只会让 tailscale 配置更脆。
 
 ```bash
 node deploy/certs.mjs                      # CA + 叶子证书 → $DSH_AGENT_HOME/certs

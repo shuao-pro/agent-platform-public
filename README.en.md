@@ -219,7 +219,7 @@ Where a node lives, where its token comes from, and whether the wire is encrypte
 | | Single source | Notes |
 |---|---|---|
 | Address · token · allowlist | `nodes.json` (default `$DSH_AGENT_HOME/nodes.json`) | Precedence: env `GW_URL`/`GW_TOKEN` > manifest entry > built-in `127.0.0.1:8800`. Put only `token_env` in the file — never commit a token |
-| Certificates and TLS knobs | `core/tls.mjs` | One set shared by all three listeners (8800 / 8767 / 8765); `DSH_TLS_REQUIRE=1` without a certificate fails immediately instead of silently falling back to plaintext |
+| Certificates and TLS knobs | `core/tls.mjs` | One set shared by the two external listeners (8800 API / 8767 direct); `DSH_TLS_REQUIRE=1` without a certificate fails immediately instead of silently falling back to plaintext. 8765 binds 127.0.0.1 only and stays plaintext on the loopback hop (tailscale serve terminates TLS in front of it) |
 | Where certificates come from | `deploy/certs.mjs` | Generates a local CA plus a leaf cert with openssl (SANs collected from this host automatically) and prints the snippets both sides need |
 
 ```bash

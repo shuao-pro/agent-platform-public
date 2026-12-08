@@ -238,7 +238,7 @@ Three things, each with exactly one home; nobody writes them a second time:
 Three hard agreements:
 
 1. **Declaring TLS means TLS.** With `DSH_TLS_REQUIRE=1` and no certificate, startup throws `tls_required` instead of silently falling back to plaintext — "looks encrypted" is worse than "said plainly it is not".
-2. **All three listeners share one set of parameters.** `nodes/mac/agent.mjs` computes `serverTls()` once at startup and 8800 / 8767 / 8765 all use it. Reading the environment once per listener eventually produces the half-broken state where the API is https and the event stream is still plaintext (R32 exists for that).
+2. **The two external listeners compute TLS parameters once.** `nodes/mac/agent.mjs` computes `serverTls()` once at startup and 8800 / 8767 both use it. 8765 binds `127.0.0.1` only and stays plaintext: cross-machine traffic is TLS-terminated by `tailscale serve`, and a loopback hop is not a cable. Reading the environment once per listener eventually produces the half-broken state where the API is https and the event stream is still plaintext (R32 exists for that).
 3. **Addresses are not hardcoded.** The built-in default is loopback only; cross-machine is explicit configuration. R30 treats "a `192.168.x.x` literal or a `gw-xxxxxxxx` token in source" as a violation, because a baked-in LAN address means shipping one person's network as the product default.
 
 One trap worth remembering: `checkPin` runs only when `socket.authorized !== false`. A request with a pin but no CA fails at the trust step first, and comparing the fingerprint there would report "certificate missing" when the truth is "I do not trust this certificate".
@@ -358,7 +358,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 | R29 | Terminal width has one implementation: `bin/ap.mjs` and `bin/start.mjs` must not define their own `dw` / `pad` / `width` |
 | R30 | The node address and token have one source: no layer may contain a `192.168.x.x` literal or a hardcoded token shaped like `gw-xxxxxxxx` (examples in comments are caught too — the rule grants no exemption, so "only a comment" cannot become a back door) |
 | R31 | TLS is implemented only in `core/http.mjs` / `core/tls.mjs`: nothing else may call `https.createServer(` or assemble `rejectUnauthorized:` |
-| R32 | All three listeners share one set of TLS parameters: `nodes/mac/agent.mjs` must not read `DSH_TLS_CERT` / `DSH_TLS_KEY` itself |
+| R32 | The two external listeners share one set of TLS parameters: `nodes/mac/agent.mjs` must not read `DSH_TLS_CERT` / `DSH_TLS_KEY` itself |
 
 R4 was once written as absent ("must not inline the four-class list"), and the semantic layer itself ended up flagged as a violation — **rules must be checked for self-consistency too**; it has been changed to present.
 
@@ -377,5 +377,5 @@ R4 was once written as absent ("must not inline the four-class list"), and the s
 - **A re-run does not inherit the previous execution parameters**: the same `task_id` is reused across plans (it is normal for two plans to both have `verify`), and the node resets fields such as `cwd` to "the values of this request", never carrying over the previous row. This once caused "the file is clearly there, yet `test -f` stably exits 1".
 - **`run` resumes by default rather than starting over**: tasks already terminal in the ledger `runtime/state/<plan_id>.json` are not executed again (reconnect recovery relies on it); to start over, delete the ledger or point `--state` at another directory.
 - **`suspect` only judges, it does not act**: there is no policy "mark failed after N minutes unreachable" and no automatic cancellation; for now a human looks at `observe` and decides. This is intentional — declaring death automatically is more dangerous than waiting when side effects are unknown.
-- **TLS is optional but mandatory once declared**: all three listeners can serve HTTPS (generate a local CA with `deploy/certs.mjs`), and `DSH_TLS_REQUIRE=1` fails immediately when the certificate is missing. The default is still plaintext HTTP limited to loopback — because a default configuration should not decide whom to trust on your behalf.
+- **TLS is optional but mandatory once declared**: 8800 and 8767 can serve HTTPS (generate a local CA with `deploy/certs.mjs`), and `DSH_TLS_REQUIRE=1` fails immediately when the certificate is missing. The default is still plaintext HTTP limited to loopback — because a default configuration should not decide whom to trust on your behalf.
 - **The Planner is deliberately not done**: given the user's repositioning of the scheduling layer (multi-task progress, artifact transfer, log analysis), automatic decomposition and re-planning are out of this layer's scope.
