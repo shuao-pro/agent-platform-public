@@ -232,7 +232,7 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 | `deploy/certs.mjs` | 用 openssl 生成 CA + 叶子证书，收集 SAN，打印两端片段 | 不替你改配置，不读令牌 |
 | `deploy/ssh.mjs` | 找可用的 ssh（判据是 `ssh -V` 真报版本，不是文件存在）、拼远端命令、上传、在节点本机探健康 | 不读配置（`DSH_SSH_*` 只在 `core/nodes.mjs` 解析，R33），不选通道（那是 `push-mac.mjs` 的事） |
 
-六条硬约定：
+七条硬约定：
 
 1. **声明了要加密就必须加密。** `DSH_TLS_REQUIRE=1` 而没有证书时抛 `tls_required`（进程起不来），绝不静默退成明文——否则「看起来开了 TLS」比明说没开更危险。
 2. **对外两口的 TLS 参数只算一次。** `nodes/mac/agent.mjs` 启动时算一次 `serverTls()`，8800 与 8767 全用它。各自读一遍环境变量，迟早出现「API 是 https、事件流还是明文」这种半瘫状态（R32 就是挡这个）。8765 只绑 `127.0.0.1`、保持明文：跨机流量由 `tailscale serve` 终结 TLS，本机环回不加密。
@@ -243,6 +243,8 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 5. **重装不许悄悄改信任边界。** `install.sh` 的放行名单按「环境变量 > 已装 plist 现值 > 本机回环」解析，并把用的是哪一种打出来。原来的写法是 `${DSH_GATEWAY_ALLOW:-127.0.0.1,::1}`：顺手再跑一次脚本（比如换令牌）就把放行范围收回本机，表现成「昨天能连、今天突然 403」，而人不会想到是重装改的（R36 挡这个）。反过来也不许无提示地放宽：只有环境变量显式给值才改。
 
 6. **部署通道有两条，选哪条必须说清。** `deploy/push-mac.mjs` 默认 auto：配了 ssh 就先试 ssh，连不上退回执行口，并打印退回原因；`--ssh` 失败就失败，不许偷偷降级。理由是执行口是节点上的 HTTP 服务——节点半死（进程在、端口不通）时它先没，那时 ssh 是唯一的进门方式。
+
+7. **脚本跑在 zsh 上，就没有「按空格切成多个参数」这回事。** `install.sh` 传额外 SAN 时显式写 `--san <值>`（`gen_certs` 两个分支），不用「变量非空才展开」把参数拼出来：zsh 默认关着 `SH_WORD_SPLIT`，整串会变成一个参数，报错看起来却像 `certs.mjs` 的参数解析坏了。bash 里同一行是对的，所以本机 `bash -n` 测不出来（R37 挡这个）。
 
 指纹校验有个容易踩的坑：`checkPin` 只在 `socket.authorized !== false` 时执行。只配 pin 不配 CA 的请求会先因证书不受信而失败，此时若还去比指纹，就会把「不信这张证书」误报成「证书缺失」。
 
@@ -263,7 +265,7 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 | `core/acp.mjs` · `core/llm-bridge.mjs` | L4 | ACP 驱动与 Anthropic 桥，**两端跑的是同一份文件** |
 | `core/worktree.mjs` | L4 | 建/删独立工作树；`git worktree` 只在这里出现 |
 | `core/nodes.mjs` | L1 + L3 | 节点清单（`nodes.json`）的唯一解析点：地址、令牌、放行、证书路径；优先级「环境变量 > 清单 > 本机默认」。别处不得自己拼地址或令牌 |
-| `core/tls.mjs` | 全部 | TLS 参数的唯一来源：服务端选项、客户端 CA/证书、指纹规整与校验。别处不得自己 `https.createServer` 或自己拼 `rejectUnauthorized` |
+| `core/tls.mjs` | 全部 | TLS 参数的唯一来源：服务端选项、客户端 CA/证书、指纹规整与校验；`attachPinCheck` 是 http 与 sse 共用的引脚检查，`pinnedAgent` 提供「不复用 TLS 会话」的连接池。别处不得自己 `https.createServer` 或自己拼 `rejectUnauthorized` |
 
 这条规则解决的是 v1 的真实问题：同一段 ACP 驱动曾在 Windows 的 `localruntime.mjs` 和 Mac 的
 `gateway.py#AcpRuntime` 里各写一遍，改一处忘一处就是两端行为漂移。现在只有 `core/acp.mjs` 一份。
@@ -329,7 +331,7 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 
 ## 6. 边界如何被验证
 
-`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 35 条规则编译成 455 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
+`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 36 条规则编译成 459 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
 
 | 规则 | 断言内容 |
 |------|---------|
@@ -365,6 +367,7 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 | R34 | ssh 可执行文件路径只出现在 `deploy/ssh.mjs`：别处不得写死 `ssh.exe` / `/usr/bin/ssh` |
 | R35 | mac 侧脚本是 zsh，不许用 `path` 当局部变量名：zsh 里 `path` 与 `PATH` 是同一个东西，赋成 `/health` 会让函数里的 `curl` 与 `sleep` 全部「找不到」（bash 里同样的代码是对的，本机测不出来） |
 | R36 | 重跑 `install.sh` 不许把放行名单悄悄收回本机：白名单按「环境变量 > 已装 plist 现值 > 本机回环」解析并打印来源。否则「昨天能连、今天突然 403」会被当成故障去查网络，而实际是重装改的 |
+| R37 | mac 侧脚本是 zsh，默认不做单词切分：不许用「变量非空才展开」把多个参数一次拼出来（那是 bash 习惯）。`${DSH_TLS_SAN:+--san "$DSH_TLS_SAN"}` 在 zsh 里整串变成一个参数，`certs.mjs` 报「未知选项 --san DNS:...」——看起来像参数解析坏了，实际是 shell 差异 |
 
 R4 曾经写成 absent（「不得内联四分类名单」），结果语义层自己也被判违规——**规则也要检查自洽性**，已改为 present。
 

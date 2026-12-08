@@ -370,13 +370,15 @@ export DSH_TLS_REQUIRE=1        # 没有证书就起不来，绝不静默退成�
 | 只钉指纹 | `pin` / `GW_PIN`（sha256） | 不想分发 CA 文件，且能接受证书轮换时手动改一行 |
 | 双向 TLS | 服务端 `DSH_TLS_CLIENT_CA=<ca>`，客户端 `GW_CLIENT_CERT`/`GW_CLIENT_KEY` | 不只是「加密」，还要「只允许带证书的机器来」 |
 
-三个反直觉的地方，先说清楚：
+五个反直觉的地方，先说清楚：
 
 - **pin 不是「跳过证书校验」。** 只配 pin 不配 CA 时，连接会在信任阶段就失败（`cert_untrusted`），
   根本走不到比指纹那一步。要么给 CA，要么显式 `GW_INSECURE=1`（仅排障）。
 - **证书 SAN 要写你实际用的那个名字。** 用 IP 连就必须有 IP SAN，用域名连就有 DNS SAN。
   `deploy/certs.mjs` 默认收集了本机域名与所有非回环 IPv4，换网络后重跑一次即可。
 - **`DSH_TLS_REQUIRE=1` 而证书读不到 = 启动失败。** 这是刻意的：半开的 TLS 比明说没开更危险。
+- **重生成证书会换 pin。** `deploy/certs.mjs --force` 连 CA 一起重写，控制面那行 `pin` 必须跟着改（`ap nodes` 会显示旧值，连接报 `cert_pin_mismatch`）。只想要新名字（比如加了 tailnet 域名）就重跑 `install.sh` 时给 `DSH_TLS_SAN`，它只在缺证书时才生成。
+- **钉指纹就不复用 TLS 会话。** 会话恢复复用的是 ticket，新 socket 上没有完整握手，`getPeerCertificate()` 会是空的。单连接一直复用同一个 socket，看不出来；一开 `max_concurrency>1` 就整片 `cert_missing`。所以带 pin 的连接走 `core/tls.mjs` 的 `pinnedAgent()`（`maxCachedSessions: 0`），代价是每次新连接多一次完整握手。
 
 排障：`ap nodes` 看控制面认为该信谁；`curl --cacert <ca> https://<host>:8800/health` 看节点自述的
 `tls` 段（`enabled` / `min_version` / `subject` / `san` / `sha256`）。

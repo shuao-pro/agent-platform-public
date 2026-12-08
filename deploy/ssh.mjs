@@ -137,9 +137,14 @@ export function wrapCommand(cfg, cmd) {
   return quote(cfg.remoteShell) + ' -lc ' + quote(cmd);
 }
 
-/** 目标串 user@host；user 为空时交给 ssh 自己决定（默认本机用户名）。 */
+/** 目标串 user@host；user 为空时交给 ssh 自己决定（默认本机用户名）。
+ *  host 里自带 user@ 时以它为准并去掉前缀 —— DSH_SSH_HOST=you@mac 是很自然的写法，
+ *  直接拼会得到 you@you@mac，报的却是「Permission denied」，看不出是拼坏了。 */
 export function target(cfg) {
-  return cfg.user ? cfg.user + '@' + cfg.host : cfg.host;
+  const host = String(cfg.host || '');
+  const at = host.indexOf('@');
+  if (at > 0) return host;
+  return cfg.user ? cfg.user + '@' + host : host;
 }
 
 export function baseArgs(cfg) {

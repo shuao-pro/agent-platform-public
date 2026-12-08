@@ -319,6 +319,18 @@ async function main() {
   }
   ok(install.indexOf('ALLOW_FROM="环境变量"') >= 0 && install.indexOf('ALLOW_FROM="沿用已装 plist"') >= 0 && install.indexOf('ALLOW_FROM="默认（只本机）"') >= 0, '来源分三种写清楚');
   ok(install.indexOf('say "allow') >= 0 && install.indexOf('（$ALLOW_FROM）') >= 0, '启动输出里带着来源，人一眼能看出是沿用还是新设');
+  // ---- 7. 传输加密：zsh 不做单词切分，别用 ${X:+...} 拼参数 -------------
+  // 挡的是实际踩到的：install.sh 用 ${DSH_TLS_SAN:+--san "$DSH_TLS_SAN"} 传 SAN，
+  // zsh 不切词 → 整串变成一个参数 → certs.mjs 报「未知选项 --san DNS:...」，
+  // 看起来像 certs.mjs 的解析坏了；bash 里同一行是对的。
+  const certs = fs.readFileSync(path.join(REPO, 'deploy', 'certs.mjs'), 'utf8');
+  const badSplit = /\$\{[A-Za-z_][A-Za-z0-9_]*:\+[^}]*"/;
+  ok(!badSplit.test(install), 'install.sh 不把 --san 与取值拼成一个参数（zsh 不切词）', (install.match(badSplit) || [])[0]);
+  ok(install.indexOf('gen_certs') >= 0 && install.indexOf('gen_certs "${DSH_TLS_SAN:-}"') >= 0, '额外 SAN 走函数里的两条分支，而不是靠展开切词');
+  ok(certs.indexOf('process.env.DSH_TLS_SAN') >= 0, 'certs.mjs 也认 DSH_TLS_SAN 环境变量（两个入口都留着）');
+  ok(certs.indexOf("if (!/\\.local$/i.test(host)) names.push(host + '.local')") >= 0, 'hostname 已经是 foo.local 时不再补成 foo.local.local');
+  ok(ssh.target({ host: 'you@mac-mini', user: 'you' }) === 'you@mac-mini', 'DSH_SSH_HOST 自带 user@ 时不再拼成 you@you@（那会报 Permission denied，看不出是拼坏了）');
+  ok(ssh.target({ host: 'mac-mini', user: 'you' }) === 'you@mac-mini', '常规写法仍然是 user@host');
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log('');
   if (fails.length) {

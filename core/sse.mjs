@@ -14,7 +14,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { StringDecoder } from 'node:string_decoder';
-import { clientTls } from './tls.mjs';
+import { clientTls, attachPinCheck, pinnedAgent } from './tls.mjs';
 
 const IDLE_TIMEOUT_MS = 45000;
 const HEARTBEAT_MS = 15000;
@@ -267,6 +267,8 @@ export function openEventStream(url, { headers = {}, onEvent, onOpen, onError, t
         return;
       }
     }
+    // 钉了指纹就必须关掉 TLS 会话复用（见 core/tls.mjs 的 pinnedAgent）。
+    if (pin && isTls) reqOpts.agent = pinnedAgent();
     req = client.request(
       reqOpts,
       (res) => {
@@ -312,6 +314,8 @@ export function openEventStream(url, { headers = {}, onEvent, onOpen, onError, t
         res.on('error', (e) => finish({ error: e.code || e.message }));
       },
     );
+    // 指纹校验：这条流以前只把 pin 收下却从不校验，等于心跳在裸奔。
+    attachPinCheck(req, pin, (bad) => finish({ error: bad }));
     req.on('error', (e) => finish({ error: e.code || e.message }));
     req.end();
   };

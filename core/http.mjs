@@ -11,7 +11,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { StringDecoder } from 'node:string_decoder';
-import { clientTls, checkPin, fingerprintOfRaw } from './tls.mjs';
+import { clientTls, attachPinCheck, pinnedAgent, fingerprintOfRaw } from './tls.mjs';
 
 const DEFAULT_MAX_BODY = 4 * 1024 * 1024;
 
@@ -212,6 +212,7 @@ export async function fetchBytes(url, opts = {}) {
       if (tlsOpts.key) reqOpts.key = tlsOpts.key;
       if (tlsOpts.rejectUnauthorized !== undefined) reqOpts.rejectUnauthorized = tlsOpts.rejectUnauthorized;
     }
+    if (pin) reqOpts.agent = pinnedAgent();
     const req = mod.request(
       reqOpts,
       (res) => {
@@ -232,25 +233,9 @@ export async function fetchBytes(url, opts = {}) {
         res.on('error', (e) => finish({ status: 0, headers: null, body: Buffer.alloc(0), error: e.code || e.message }));
       },
     );
-    /**
-     * 指纹校验。放在握手完成那一刻而不是收到响应之后：证书不对就别再收数据了。
-     * 已经复用过的 socket 是 encrypted 的，直接查；新 socket 等 secureConnect。
-     */
-    req.on('socket', (sock) => {
-      if (!pin || !sock) return;
-      const verify = () => {
-        // 链校验没过的连接不查指纹：先报 cert_untrusted，再谈钉没钉对。
-        // 反过来的话「只配了 pin 没配 CA」会报成 cert_missing，误导性极强。
-        if (sock.authorized === false) return;
-        const bad = checkPin(sock, pin);
-        if (bad) {
-          req.destroy();
-          finish({ status: 0, headers: null, body: Buffer.alloc(0), error: bad });
-        }
-      };
-      if (sock.encrypted) verify();
-      else sock.once('secureConnect', verify);
-    });
+    // 指纹校验统一走 core/tls.mjs：两个通道一份实现，且它会把 agent 换成
+    // 「不复用 TLS 会话」的那个 —— 否则并发时 getPeerCertificate() 是空的。
+    attachPinCheck(req, pin, (bad) => finish({ status: 0, headers: null, body: Buffer.alloc(0), error: bad }));
     req.on('timeout', () => {
       req.destroy();
       finish({ status: 0, headers: null, body: Buffer.alloc(0), error: 'timeout' });

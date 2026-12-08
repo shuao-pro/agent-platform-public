@@ -236,7 +236,7 @@ Three things, each with exactly one home; nobody writes them a second time:
 | `deploy/certs.mjs` | Generates a CA plus a leaf certificate with openssl, collects SANs, prints the snippets both sides need | Edit your config, read tokens |
 | `deploy/ssh.mjs` | Finds a usable ssh (judged by `ssh -V` printing a version, not by the file existing), builds the remote command, uploads, probes health from the node itself | Read config (`DSH_SSH_*` is parsed only in `core/nodes.mjs`, R33), choose a transport (that is `push-mac.mjs`'s job) |
 
-Six hard agreements:
+Seven hard agreements:
 
 1. **Declaring TLS means TLS.** With `DSH_TLS_REQUIRE=1` and no certificate, startup throws `tls_required` instead of silently falling back to plaintext — "looks encrypted" is worse than "said plainly it is not".
 2. **The two external listeners compute TLS parameters once.** `nodes/mac/agent.mjs` computes `serverTls()` once at startup and 8800 / 8767 both use it. 8765 binds `127.0.0.1` only and stays plaintext: cross-machine traffic is TLS-terminated by `tailscale serve`, and a loopback hop is not a cable. Reading the environment once per listener eventually produces the half-broken state where the API is https and the event stream is still plaintext (R32 exists for that).
@@ -247,6 +247,8 @@ Six hard agreements:
 5. **A reinstall may not silently change the trust boundary.** `install.sh` resolves the allow-list as "environment variable > the installed plist's current value > loopback" and prints which source it used. The old form was `${DSH_GATEWAY_ALLOW:-127.0.0.1,::1}`: re-running the script for an unrelated reason (say, rotating a token) narrowed the whitelist back to loopback, which showed up as "it connected yesterday and 403s today" while nobody suspected the reinstall (R36 blocks this). Nor may it widen silently: only an explicit environment variable changes it.
 
 6. **A deploy has two possible transports, and the chosen one must be stated.** `deploy/push-mac.mjs` defaults to auto: try ssh when configured, fall back to the execution port and print why; `--ssh` fails rather than silently downgrading. The reason is that the execution port *is* an HTTP service on the node — a half-dead node (process alive, port closed) takes it out first, and ssh is then the only way in.
+
+7. **Under zsh there is no such thing as splitting one expansion into several arguments.** `install.sh` passes extra SANs by writing `--san <value>` explicitly (two branches in `gen_certs`) instead of a conditional expansion: zsh keeps `SH_WORD_SPLIT` off, so the whole string becomes one argument, and the error looks like `certs.mjs` mis-parsing its flags. The same line is correct in bash, so `bash -n` on another machine cannot catch it (R37 guards this).
 
 One trap worth remembering: `checkPin` runs only when `socket.authorized !== false`. A request with a pin but no CA fails at the trust step first, and comparing the fingerprint there would report "certificate missing" when the truth is "I do not trust this certificate".
 
@@ -266,7 +268,7 @@ The rule is simple — what **both platforms need and that contains no business 
 | `core/acp.mjs` · `core/llm-bridge.mjs` | L4 | ACP driver and the Anthropic bridge; **both ends run the same file** |
 | `core/worktree.mjs` | L4 | Create/remove an isolated worktree; `git worktree` appears only here |
 | `core/nodes.mjs` | L1 + L3 | The single parser of the node manifest (`nodes.json`): address, token, allowlist, certificate paths; precedence "env > manifest > local default". Nothing else may assemble an address or a token |
-| `core/tls.mjs` | Everything | The single source of TLS parameters: server options, client CA/cert, fingerprint normalisation and verification. Nothing else may call `https.createServer` or assemble `rejectUnauthorized` itself |
+| `core/tls.mjs` | Everything | The single source of TLS parameters: server options, client CA/cert, fingerprint normalisation and verification; `attachPinCheck` is the pin check shared by http and sse, and `pinnedAgent` supplies a pool that never resumes TLS sessions. Nothing else may call `https.createServer` or assemble `rejectUnauthorized` itself |
 | `core/i18n.mjs` | Everything | The single resolution point for UI language (`--lang` / `AP_LANG` / locale), and the only file allowed to read them |
 
 This rule solves a real v1 problem: the same ACP driver used to be written twice, once in Windows'
@@ -334,7 +336,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 
 ## 6. How boundaries are verified
 
-`protocol/check-boundaries.mjs` compiles the 35 rules of `boundaries.json` into 455 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
+`protocol/check-boundaries.mjs` compiles the 36 rules of `boundaries.json` into 459 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
 
 | Rule | What the assertion checks |
 |------|---------|
@@ -370,6 +372,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 | R34 | The ssh executable path appears only in `deploy/ssh.mjs`: nothing else may hardcode `ssh.exe` / `/usr/bin/ssh` |
 | R35 | Mac-side scripts run under zsh, so `path` may not be a local variable name: in zsh `path` and `PATH` are the same thing, and assigning `/health` makes `curl` and `sleep` unfindable inside that function (the same code is correct under bash, so a local run cannot catch it) |
 | R36 | Re-running `install.sh` may not quietly narrow the allow-list back to loopback: the whitelist resolves as "environment variable > the installed plist's current value > loopback" and prints which source it used. Otherwise "it worked yesterday and 403s today" gets debugged as a network fault when a reinstall caused it |
+| R37 | Mac-side scripts run under zsh, which does not word-split by default: never build several arguments with a "expand only if set" construct (that is bash habit). `${DSH_TLS_SAN:+--san "$DSH_TLS_SAN"}` becomes a single argument in zsh, so `certs.mjs` reports `unknown option --san DNS:...` — it looks like broken argument parsing but is a shell difference |
 
 R4 was once written as absent ("must not inline the four-class list"), and the semantic layer itself ended up flagged as a violation — **rules must be checked for self-consistency too**; it has been changed to present.
 

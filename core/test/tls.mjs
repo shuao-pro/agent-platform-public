@@ -182,6 +182,36 @@ try {
       if (t.unref) t.unref();
     }));
     ok(evOutcome.opened === true, 'openEventStream 用同一份 CA 完成 https 握手', JSON.stringify(evOutcome));
+
+    // ── 并发 + 钉指纹：TLS 会话复用会让「查不到证书」────────────────
+    // 这条挡的是实际踩到的坑：单连接一直复用同一个 socket，证书还在，测试全绿；
+    // 一开 max_concurrency>1，新 socket 走会话恢复，getPeerCertificate() 返回空对象，
+    // 于是每个并发请求都报 cert_missing —— 看起来像随机网络故障，而且只在真机上出现。
+    const badRuns = [];
+    for (let round = 0; round < 3; round++) {
+      const rs = await Promise.all(
+        Array.from({ length: 8 }, () => fetchBytes(base + '/health', { tls: { ca: CA }, pin: leaf })),
+      );
+      for (const r of rs) if (r.status !== 200) badRuns.push(r.error || r.status);
+    }
+    ok(badRuns.length === 0, '并发 8 路 × 3 轮都带 pin：全部 200（会话复用不许让指纹变成抽签）', badRuns.slice(0, 3).join(','));
+    const badPinConcurrent = await Promise.all(
+      Array.from({ length: 4 }, () => fetchBytes(base + '/health', { tls: { ca: CA }, pin: 'b'.repeat(64) })),
+    );
+    ok(badPinConcurrent.every((r) => r.status === 0 && r.error === 'cert_pin_mismatch'),
+      '并发下 pin 不对仍然每一路都被断（不许「第一路验过就全放行」）');
+
+    // ── 事件流也校验指纹（以前 pin 收下却是死参数）────────────────────
+    const evBadPin = await withEnvAsync({ GW_CA: CA, GW_INSECURE: undefined }, () => new Promise((resolve) => {
+      const stream = openEventStream(base + '/health', {
+        pin: 'c'.repeat(64),
+        onOpen: () => { stream.close(); resolve({ opened: true }); },
+        onError: (e) => resolve({ error: e.error || 'error' }),
+      });
+      const t = setTimeout(() => { stream.close(); resolve({ error: 'timeout' }); }, 5000);
+      if (t.unref) t.unref();
+    }));
+    ok(evBadPin.error === 'cert_pin_mismatch', 'openEventStream 也校验指纹（否则心跳在裸奔）', JSON.stringify(evBadPin));
   }
 
   // ── nodes.json：两端的配置只有这一处 ─────────────────────────────────

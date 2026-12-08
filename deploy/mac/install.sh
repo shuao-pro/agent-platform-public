@@ -181,9 +181,19 @@ TLS_CERT=""; TLS_KEY=""; TLS_REQUIRE=""
 if [[ ${DSH_TLS:-1} != 0 ]]; then
   say "准备传输加密证书"
   CERT_DIR=$AGENT_HOME/certs
+  # 额外 SAN 必须显式写 --san 再接取值，不能靠「变量非空才展开」那一类写法把
+  # --san 与取值一次展开出来：
+  # zsh 默认不做单词切分（SH_WORD_SPLIT 关着），整串会变成一个参数，
+  # certs.mjs 报「未知选项 --san DNS:...」—— 而这台机器跑证书的正是 zsh。
+  gen_certs() {  # gen_certs [额外 SAN]
+    if [[ -n ${1:-} ]]; then
+      "$NODE_BIN" "$REPO/deploy/certs.mjs" --dir "$CERT_DIR" --san "$1"
+    else
+      "$NODE_BIN" "$REPO/deploy/certs.mjs" --dir "$CERT_DIR"
+    fi
+  }
   if [[ ! -f $CERT_DIR/node.pem || ! -f $CERT_DIR/node-key.pem ]]; then
-    "$NODE_BIN" "$REPO/deploy/certs.mjs" --dir "$CERT_DIR" ${DSH_TLS_SAN:+--san "$DSH_TLS_SAN"} \
-      || die "证书生成失败（没有 openssl？可 DSH_TLS=0 退回明文，但不推荐）"
+    gen_certs "${DSH_TLS_SAN:-}" || die "证书生成失败（没有 openssl？可 DSH_TLS=0 退回明文，但不推荐）"
   fi
   TLS_CERT=$CERT_DIR/node.pem
   TLS_KEY=$CERT_DIR/node-key.pem

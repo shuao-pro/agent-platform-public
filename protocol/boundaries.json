@@ -443,6 +443,13 @@
       "path": "{deploy/mac}",
       "pattern": "DSH_(GATEWAY|WIRE)_ALLOW:-\\s*127\\.0\\.0\\.1",
       "must": "absent"
+    },
+    {
+      "id": "R37",
+      "claim": "zsh 默认不做单词切分：deploy/mac 下的脚本不许用「变量非空才展开」把多个参数一次拼出来（那是 bash 习惯），否则整串会变成一个参数，报出来像参数解析坏了",
+      "path": "{deploy/mac}",
+      "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\+[^}]*\"",
+      "must": "absent"
     }
   ]
 }

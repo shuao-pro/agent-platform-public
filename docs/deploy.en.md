@@ -369,11 +369,13 @@ On the control plane, tell the client what to trust — pick one of three:
 | Pin the fingerprint only | `pin` / `GW_PIN` (sha256) | You do not want to distribute a CA file and can accept editing one line when the certificate rotates |
 | Mutual TLS | server `DSH_TLS_CLIENT_CA=<ca>`, client `GW_CLIENT_CERT`/`GW_CLIENT_KEY` | You want more than encryption: only machines presenting a certificate may connect |
 
-Three counter-intuitive points, up front:
+Five counter-intuitive points, up front:
 
 - **A pin is not "skip certificate validation".** With a pin but no CA, the connection fails during the trust phase (`cert_untrusted`) and never reaches the fingerprint comparison. Either provide the CA, or set `GW_INSECURE=1` explicitly (troubleshooting only).
 - **The certificate SAN must contain the name you actually connect with.** Connecting by IP needs an IP SAN; connecting by host name needs a DNS SAN. `deploy/certs.mjs` collects the host name and every non-loopback IPv4 by default — re-run it after a network change.
 - **`DSH_TLS_REQUIRE=1` with unreadable certificates is a startup failure.** That is deliberate: half-open TLS is more dangerous than plainly saying it is off.
+- **Regenerating certificates rotates the pin.** `deploy/certs.mjs --force` rewrites the CA too, so the `pin` line on the control plane must change with it (`ap nodes` shows the stale value and connections fail with `cert_pin_mismatch`). If you only need another name (the tailnet name, say), pass `DSH_TLS_SAN` when re-running `install.sh`; it only generates when certificates are missing.
+- **Pinning disables TLS session resumption.** A resumed session reuses a ticket, so a new socket has no full handshake and `getPeerCertificate()` comes back empty. A single keep-alive connection never shows it; the moment `max_concurrency>1` you get a wall of `cert_missing`. Pinned connections therefore use `pinnedAgent()` from `core/tls.mjs` (`maxCachedSessions: 0`), at the cost of one extra full handshake per new connection.
 
 Troubleshooting: `ap nodes` shows whom the control plane thinks it should trust; `curl --cacert <ca> https://<host>:8800/health` shows the node self-reported
 `tls` block (`enabled` / `min_version` / `subject` / `san` / `sha256`).

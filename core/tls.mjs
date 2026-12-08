@@ -14,6 +14,7 @@
 
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import https from 'node:https';
 import { str, bool } from './config.mjs';
 
 /**
@@ -149,6 +150,43 @@ export function clientTls(u, overrides = {}) {
   return opts;
 }
 
+/**
+ * 钉指纹时必须关掉 TLS 会话复用。
+ *
+ * 会话恢复（session resumption）复用的是一个 ticket：新 socket 上没有完整握手，
+ * Node 的 getPeerCertificate() 会返回空对象。于是「钉住了」变成「查不到证书」，
+ * 表现为随机的 cert_missing —— 而且只有并发才看得见（单连接一直复用同一个 socket，
+ * 证书还在，测试里看不出问题；一开 max_concurrency>1 就整片失败）。
+ * 宁可每次新连接多做一次完整握手，也不能让钉指纹变成抽签。
+ */
+let pinAgent = null;
+export function pinnedAgent() {
+  if (!pinAgent) pinAgent = new https.Agent({ keepAlive: true, maxSockets: 64, maxCachedSessions: 0 });
+  return pinAgent;
+}
+
+/**
+ * 在握手完成那一刻校验指纹，不对就掐断请求。http 与 sse 两个通道共用这一份，
+ * 免得只修好一条 —— 事件流是最容易漏的那条（心跳在裸奔，谁也不会去看）。
+ */
+export function attachPinCheck(req, pin, onBad) {
+  const want = normalizePin(pin);
+  if (!want || !req) return;
+  req.on('socket', (sock) => {
+    if (!sock) return;
+    const verify = () => {
+      // 链校验没过的连接不查指纹：先报 cert_untrusted，再谈钉没钉对。
+      if (sock.authorized === false) return;
+      const bad = checkPin(sock, want);
+      if (bad) {
+        req.destroy();
+        onBad(bad);
+      }
+    };
+    if (sock.encrypted) verify();
+    else sock.once('secureConnect', verify);
+  });
+}
 /** 从一次握手过的 socket 上校验指纹。返回 null 表示通过，否则返回错误码。 */
 export function checkPin(socket, expectedPin) {
   const want = normalizePin(expectedPin);

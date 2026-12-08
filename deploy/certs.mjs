@@ -101,8 +101,19 @@ function findOpenssl() {
   return null;
 }
 
+/** 这台机器在局域网里该怎么被叫：hostname 已经是 foo.local 就不再补 .local。 */
+function hostName() {
+  const host = os.hostname();
+  return /\.local$/i.test(host) ? host : host + '.local';
+}
+
 function localSans() {
-  const out = ['DNS:' + os.hostname(), 'DNS:' + os.hostname() + '.local', 'IP:127.0.0.1', 'IP:::1'];
+  const host = os.hostname();
+  // macOS 的 hostname 常已经是 foo.local，再补一次就得到 foo.local.local ——
+  // 不报错，只是证书里多一个没人用的名字，看 --check 的人会以为是 bug。
+  const names = [host];
+  if (!/\.local$/i.test(host)) names.push(host + '.local');
+  const out = names.map((n) => 'DNS:' + n).concat(['IP:127.0.0.1', 'IP:::1']);
   for (const list of Object.values(os.networkInterfaces() || {})) {
     for (const ni of list || []) {
       if (ni.family === 'IPv4' && !ni.internal) out.push('IP:' + ni.address);
@@ -128,6 +139,9 @@ function describe(certPath) {
 }
 
 const o = parse(ARG.argv);
+// 也认环境变量：install.sh 那边靠 shell 拼参数，而 zsh 默认不做单词切分，
+// 两个入口都留着，比赌某一种写法稳。
+if (!o.san && process.env.DSH_TLS_SAN) o.san = process.env.DSH_TLS_SAN;
 const dir = path.resolve(o.dir || path.join(AGENT_HOME, 'certs'));
 const files = {
   ca: path.join(dir, 'ca.pem'),
@@ -242,7 +256,7 @@ console.log('');
 console.log(t('控制面侧（nodes.json 里这一个节点）：', 'On the control plane (this node in nodes.json):'));
 console.log(
   JSON.stringify(
-    { version: 1, self: os.hostname(), nodes: { [os.hostname()]: { url: 'https://' + os.hostname() + '.local:8800', ca: files.ca, pin: leaf.sha256 } } },
+    { version: 1, self: os.hostname(), nodes: { [os.hostname()]: { url: 'https://' + hostName() + ':8800', ca: files.ca, pin: leaf.sha256 } } },
     null,
     2,
   ),
