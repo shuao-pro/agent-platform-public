@@ -29,7 +29,7 @@
       "depends_on": [
         "mac-serve"
       ],
-      "prompt": "curl -s -m 6 \"http://<mac-ip>:9310/api/hello?name=Windows\"",
+      "prompt": "curl -s -m 6 \"http://<mac-host>:9310/api/hello?name=Windows\"",
       "expect": "\"ok\":true",
       "timeout_s": 60
     }

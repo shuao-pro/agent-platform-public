@@ -8,12 +8,35 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as S from "../semantic.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PY = process.env.PYTHON_BIN || "python3";
+
+// Windows 上没有 python3 这个名字（只有 python / py），CI 是 Linux 才叫 python3。
+// 两边跑同一份 corpus 的前提是「能真的找到解释器」，所以这里按候选顺序试一遍，
+// 而不是把 python3 写死 —— 写死的结果是 Windows 上一跑就 ENOENT，而不是测出差异。
+function findPython() {
+  const cands = [process.env.PYTHON_BIN, process.env.PY, "python3", "python"].filter(Boolean);
+  for (const cmd of cands) {
+    const r = spawnSync(cmd, ["-c", "import sys;print(sys.version_info[0]*100+sys.version_info[1])"], {
+      encoding: "utf8",
+    });
+    if (r.status === 0) {
+      const v = parseInt(String(r.stdout).trim(), 10);
+      if (v >= 309) return { cmd, version: v };
+    }
+  }
+  return null;
+}
+
+const PY_CMD = findPython();
+if (!PY_CMD) {
+  console.error("parity: no python >= 3.9 found (set PYTHON_BIN to its path)");
+  process.exit(1);
+}
+const PY = PY_CMD.cmd;
 
 const corpus = JSON.parse(fs.readFileSync(path.join(HERE, "fixtures", "corpus.json"), "utf8"));
 
@@ -67,7 +90,6 @@ console.log(failed === 0
 
 // 冷启动 $ref：必须各自在全新进程里只加载 plan，才能覆盖 schema 缓存顺序问题。
 {
-  const { spawnSync } = await import("node:child_process");
   const runCold = (program, file) => {
     const r = spawnSync(program, [file], { encoding: "utf8", cwd: path.dirname(HERE) });
     const line = ((r.stdout || "").trim().split("\n").pop()) || "";
@@ -75,7 +97,7 @@ console.log(failed === 0
     return line;
   };
   const coldNode = runCold(process.execPath, path.join(HERE, "cold.mjs"));
-  const coldPy = runCold("python3", path.join(HERE, "cold.py"));
+  const coldPy = runCold(PY, path.join(HERE, "cold.py"));
   if (!coldNode.startsWith("REF_OK ") || coldNode !== coldPy) {
     console.log("cold-ref: FAILED or MISMATCH");
     failed++;

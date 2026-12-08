@@ -17,6 +17,9 @@
     <key>DSH_BRIDGE_TOKEN</key><string>__BRIDGE_TOKEN__</string>
     <key>DSH_GATEWAY_ALLOW</key><string>__GATEWAY_ALLOW__</string>
     <key>DSH_WIRE_ALLOW</key><string>__WIRE_ALLOW__</string>
+    <key>DSH_TLS_CERT</key><string>__TLS_CERT__</string>
+    <key>DSH_TLS_KEY</key><string>__TLS_KEY__</string>
+    <key>DSH_TLS_REQUIRE</key><string>__TLS_REQUIRE__</string>
     <key>DSH_WIRE_PORT</key><string>8767</string>
     <key>DSH_CMD_PORT</key><string>8765</string>
   </dict>

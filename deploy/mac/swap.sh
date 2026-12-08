@@ -93,6 +93,19 @@ say "node       : $NODE_BIN ($($NODE_BIN -v))"
 $NODE_BIN -e 'import("node:sqlite").then(()=>process.exit(0)).catch(()=>process.exit(1))' \
   || die "当前 node 没有内置 node:sqlite（需要 >= 24）"
 
+# 令牌与 TLS 参数从已装的 plist 读：升级不该改凭据，代码里也不该有凭据。
+PLIST=$LA/local.dsh.agent.plist
+pb() { /usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:$1" "$PLIST" 2>/dev/null || true; }
+GW_TOKEN=${DSH_GATEWAY_TOKEN:-$(pb DSH_GATEWAY_TOKEN)}
+[[ -n $GW_TOKEN ]] || die "拿不到网关令牌：设 DSH_GATEWAY_TOKEN，或先跑 install.sh"
+TLS_CERT=$(pb DSH_TLS_CERT)
+TLS_KEY=$(pb DSH_TLS_KEY)
+TLS_REQUIRE=$(pb DSH_TLS_REQUIRE)
+SCHEME=http
+[[ -n $TLS_CERT ]] && SCHEME=https
+probe() { if [[ -n $TLS_CERT ]]; then curl -s --cacert "$TLS_CERT" "$@"; else curl -s "$@"; fi; }
+say "transport  : $SCHEME${TLS_CERT:+ (cert $TLS_CERT)}"
+
 COMMIT="(unknown)"
 if [[ -d $REPO/.git ]]; then COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || print -r -- "(unknown)"); fi
 say "commit     : $COMMIT"
@@ -151,17 +164,28 @@ PRE_PID=$!
 stop_pre() { kill -TERM $PRE_PID 2>/dev/null || true; wait $PRE_PID 2>/dev/null || true; }
 trap 'stop_pre; cleanup' EXIT
 
-healthy() {  # healthy <url> <token> <seconds>
+healthy_plain() {  # healthy_plain <url> <token> <seconds>
   local url=$1 tok=$2 secs=$3 n=0
   while (( n < secs*2 )); do
-    if curl -sf -m 2 -H "X-DSH-Token: $tok" "$url" >/dev/null 2>&1; then return 0; fi
+    curl -sf -m 2 -H "X-DSH-Token: $tok" "$url" >/dev/null 2>&1 && return 0
     sleep 0.5
     n=$((n+1))
   done
   return 1
 }
 
-if ! healthy "http://127.0.0.1:$API_P/health" "$GW_TOKEN" 25; then
+healthy() {  # healthy <path> <token> <seconds>
+  local path=$1 tok=$2 secs=$3 n=0
+  while (( n < secs*2 )); do
+    if probe -f -m 2 -H "X-DSH-Token: $tok" "$SCHEME://127.0.0.1:8800$path" >/dev/null 2>&1; then return 0; fi
+    sleep 0.5
+    n=$((n+1))
+  done
+  return 1
+}
+
+# 预检那一份是临时进程（没有 plist 里的证书），所以固定用明文回环探测。
+if ! healthy_plain "http://127.0.0.1:$API_P/health" "$GW_TOKEN" 25; then
   stop_pre
   print -u2 "----- preflight.log -----"
   tail -30 "$STAGE/preflight.log" >&2 || true
@@ -209,8 +233,8 @@ restart_one llmbridge || true
 # ---- 5. 健康检查 ---------------------------------------------------------
 say "健康检查"
 ok=1
-healthy "http://127.0.0.1:8800/health" "$GW_TOKEN" 30 || { print -u2 "  FAIL agent /health"; ok=0; }
-curl -sf -m 5 "http://127.0.0.1:8767/ping" >/dev/null || { print -u2 "  FAIL exec 8767"; ok=0; }
+healthy "/health" "$GW_TOKEN" 30 || { print -u2 "  FAIL agent /health"; ok=0; }
+probe -sf -m 5 "$SCHEME://127.0.0.1:8767/ping" >/dev/null || { print -u2 "  FAIL exec 8767"; ok=0; }
 curl -sf -m 5 "http://127.0.0.1:8765/ping" >/dev/null || { print -u2 "  FAIL exec 8765"; ok=0; }
 curl -sf -m 8 -o /dev/null "http://127.0.0.1:8899/v1/models" || { print -u2 "  FAIL llmbridge 8899"; ok=0; }
 
@@ -222,7 +246,7 @@ if (( ! ok )); then
   if [[ -d $PREV ]]; then mv "$PREV" "$AGENT_HOME/app"; else print -u2 "!! 找不到旧版本目录，无法回滚"; fi
   restart_one agent || true
   restart_one llmbridge || true
-  if healthy "http://127.0.0.1:8800/health" "$GW_TOKEN" 25; then
+  if healthy "/health" "$GW_TOKEN" 25; then
     print -r -- "SWAP_ROLLED_BACK  新版本没通过健康检查，已退回旧版本（坏的那份在 $BAD）"
     exit 1
   fi

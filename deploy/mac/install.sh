@@ -17,17 +17,25 @@ set -euo pipefail
 SELF=${0:A}
 REPO=${REPO:-${SELF:h:h:h}}
 AGENT_HOME=${DSH_AGENT_HOME:-$HOME/AgentPlatform}
-# 令牌没有默认值：没给就现场生成（仓库里不留凭据），装完打印出来，填到 Windows 侧。
-GW_TOKEN=${DSH_GATEWAY_TOKEN:-}
-BRIDGE_TOKEN=${DSH_BRIDGE_TOKEN:-}
-GW_GENERATED=0
-BR_GENERATED=0
 NODE_ID=${DSH_NODE_ID:-$(hostname -s | tr 'A-Z' 'a-z')}
-# 默认只放行本机；跨机时用 DSH_GATEWAY_ALLOW=<控制面IP> 显式放行。
-GATEWAY_ALLOW=${DSH_GATEWAY_ALLOW:-127.0.0.1,::1}
-WIRE_ALLOW=${DSH_WIRE_ALLOW:-127.0.0.1,::1}
 LA=$HOME/Library/LaunchAgents
 U=$(id -u)
+# 令牌存在数据目录里（600），不写在代码、也不写在仓库里。
+# 首次安装现场生成，之后每次 install.sh 沿用；环境变量仍然可以覆盖。
+TOKENS_FILE=$AGENT_HOME/tokens.env
+if [[ -r $TOKENS_FILE ]]; then
+  set -a
+  source "$TOKENS_FILE"
+  set +a
+fi
+rand_token() { node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))'; }
+GW_TOKEN=${DSH_GATEWAY_TOKEN:-${GW_TOKEN:-}}
+BRIDGE_TOKEN=${DSH_BRIDGE_TOKEN:-${BRIDGE_TOKEN:-}}
+[[ -n $GW_TOKEN ]] || GW_TOKEN=$(rand_token)
+[[ -n $BRIDGE_TOKEN ]] || BRIDGE_TOKEN=$(rand_token)
+# 白名单默认只放行本机。跨机必须显式给（控制面 IP），否则 403 peer_not_allowed。
+GATEWAY_ALLOW=${DSH_GATEWAY_ALLOW:-127.0.0.1,::1}
+WIRE_ALLOW=${DSH_WIRE_ALLOW:-127.0.0.1,::1}
 
 say() { print -r -- "== $*"; }
 die() { print -u2 "!! $*"; exit 1; }
@@ -81,6 +89,10 @@ command -v dsh >/dev/null || print -u2 "警告：找不到 dsh，dsh_next 运行
 
 # ---- 1. 目录 --------------------------------------------------------------
 mkdir -p $AGENT_HOME/{state,logs,workspaces,artifacts} $LA
+umask 077
+printf 'GW_TOKEN=%s\nBRIDGE_TOKEN=%s\n' "$GW_TOKEN" "$BRIDGE_TOKEN" > "$TOKENS_FILE"
+umask 022
+say "令牌       : 已写入 $TOKENS_FILE（600），install.sh 会沿用，不想沿用就删掉重跑"
 
 # ---- 2. 代码与协议层（app/ 是安装包，state/ 是数据，升级只换 app/）---------
 say "安装代码到 $AGENT_HOME/app"
@@ -112,6 +124,25 @@ import('$AGENT_HOME/app/protocol/semantic.mjs').then((m) => {
 }).catch((e) => { console.error(String(e)); process.exit(1); });
 " || die "协议层加载失败"
 
+# ---- 3b. 传输加密（自签证书）----------------------------------------------
+# 默认开：局域网里没有公网 CA 可用，自签 + 控制面显式信任这张 CA 才是
+# 真正能挡住冒充的最小做法。DSH_TLS=0 可以显式退回明文。
+TLS_CERT=""; TLS_KEY=""; TLS_REQUIRE=""
+if [[ ${DSH_TLS:-1} != 0 ]]; then
+  say "准备传输加密证书"
+  CERT_DIR=$AGENT_HOME/certs
+  if [[ ! -f $CERT_DIR/node.pem || ! -f $CERT_DIR/node-key.pem ]]; then
+    "$NODE_BIN" "$REPO/deploy/certs.mjs" --dir "$CERT_DIR" ${DSH_TLS_SAN:+--san "$DSH_TLS_SAN"} \
+      || die "证书生成失败（没有 openssl？可 DSH_TLS=0 退回明文，但不推荐）"
+  fi
+  TLS_CERT=$CERT_DIR/node.pem
+  TLS_KEY=$CERT_DIR/node-key.pem
+  TLS_REQUIRE=1
+  print -r -- "  控制面要信任这张 CA：$CERT_DIR/ca.pem"
+else
+  print -u2 "警告：DSH_TLS=0，节点将以明文 HTTP 提供 API"
+fi
+
 # ---- 4. 渲染 plist（两个服务：agent + llmbridge）---------------------------
 say "渲染 launchd plist"
 render() {
@@ -121,7 +152,10 @@ render() {
       -e "s#__BRIDGE_TOKEN__#$BRIDGE_TOKEN#g" \
       -e "s#__NODE_ID__#$NODE_ID#g" \
       -e "s#__GATEWAY_ALLOW__#$GATEWAY_ALLOW#g" \
-      -e "s#__WIRE_ALLOW__#$WIRE_ALLOW#g" "$1" > "$2"
+      -e "s#__WIRE_ALLOW__#$WIRE_ALLOW#g" \
+      -e "s#__TLS_CERT__#$TLS_CERT#g" \
+      -e "s#__TLS_KEY__#$TLS_KEY#g" \
+      -e "s#__TLS_REQUIRE__#$TLS_REQUIRE#g" "$1" > "$2"
 }
 for p in agent llmbridge; do
   render "$REPO/deploy/plists/local.dsh.$p.plist" "$LA/local.dsh.$p.plist"
@@ -155,9 +189,12 @@ check() {  # check <名字> <命令...>
   local name=$1; shift
   if out=$("$@" 2>&1); then print -r -- "  PASS $name  $out"; else print -r -- "  FAIL $name  $out"; fail=1; fi
 }
-check "agent     /health" curl -s -m 8 -H "X-DSH-Token: $GW_TOKEN" "http://127.0.0.1:8800/health"
-check "llmbridge /models" curl -s -m 10 -o /dev/null -w "%{http_code}" "http://127.0.0.1:8899/v1/models"
-check "exec 8767 /ping  " curl -s -m 5 "http://127.0.0.1:8767/ping"
+SCHEME=http
+[[ -n $TLS_CERT ]] && SCHEME=https
+probe() { if [[ -n $TLS_CERT ]]; then curl -s --cacert "$TLS_CERT" "$@"; else curl -s "$@"; fi; }
+check "agent     /health" probe -m 8 -H "X-DSH-Token: $GW_TOKEN" "$SCHEME://127.0.0.1:8800/health"
+check "llmbridge /models" probe -m 10 -o /dev/null -w "%{http_code}" "http://127.0.0.1:8899/v1/models"
+check "exec 8767 /ping  " probe -m 5 "$SCHEME://127.0.0.1:8767/ping"
 check "exec 8765 /ping  " curl -s -m 5 "http://127.0.0.1:8765/ping"
 
 say "launchd 状态"
@@ -166,6 +203,38 @@ launchctl list | grep 'local.dsh' || print -r -- "  (无)"
 if (( fail )); then
   print -u2 "有服务没起来，查日志： tail -50 $AGENT_HOME/logs/*.err.log"
   exit 1
+fi
+print -r -- ""
+if [[ -n $TLS_CERT ]]; then
+  FP=$("$NODE_BIN" "$REPO/deploy/certs.mjs" --dir "$AGENT_HOME/certs" --check | awk '/sha256/{print $2}')
+  print -r -- "传输加密：已开启（$SCHEME，8800 / 8767）"
+  print -r -- "控制面（Windows）的 nodes.json 加上这一段，之后 GW_NODE 指到名字即可："
+  print -r -- ""
+  SHORT=$(hostname -s | tr 'A-Z' 'a-z')
+  print -r -- "  {"
+  print -r -- "    \"version\": 1,"
+  print -r -- "    \"self\": \"$SHORT\","
+  print -r -- "    \"nodes\": {"
+  print -r -- "      \"$SHORT\": {"
+  print -r -- "        \"url\": \"https://$(hostname -s).local:8800\","
+  print -r -- "        \"wire\": \"https://$(hostname -s).local:8767\","
+  print -r -- "        \"ca\": \"$AGENT_HOME/certs/ca.pem\","
+  print -r -- "        \"pin\": \"$FP\","
+  print -r -- "        \"token_env\": \"GW_TOKEN\""
+  print -r -- "      }"
+  print -r -- "    }"
+  print -r -- "  }"
+  print -r -- ""
+  print -r -- "网关令牌（控制面设 GW_TOKEN）：$GW_TOKEN"
+  print -r -- "直连令牌（控制面设 DSH_WIRE_TOKEN）：$BRIDGE_TOKEN"
+else
+  print -u2 "注意：节点是明文 HTTP。要加密：去掉 DSH_TLS=0 重跑本脚本。"
+fi
+if [[ "$GATEWAY_ALLOW" == "127.0.0.1,::1" ]]; then
+  print -r -- ""
+  print -r -- "白名单当前只放行本机。跨机访问需要放行控制面 IP，例如："
+  print -r -- "  DSH_GATEWAY_ALLOW=<控制面IP>,127.0.0.1,::1 DSH_WIRE_ALLOW=<控制面IP>,127.0.0.1,::1 ./deploy/mac/install.sh"
+  print -r -- "（漏了会看到 403 peer_not_allowed）"
 fi
 print -r -- ""
 print -r -- "INSTALL_OK  节点已就绪；Windows 侧跑 node deploy/check.mjs 做端到端确认。"

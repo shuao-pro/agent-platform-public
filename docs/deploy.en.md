@@ -16,10 +16,10 @@ orchestrator.mjs ──HTTP+Bearer──▶ :8800         nodes/mac/agent.mjs
    └── nodes/win/llm-bridge.mjs :8899           :8765 local execution (tailscale serve 8443 forward)
                                                 nodes/mac/llm-bridge.mjs :8899 (LLM egress)
 
-Direct cable: Windows 192.168.1.1  ←→  Mac 192.168.1.2 (2.5G, ICMP p50 0–1ms, exec p50 13ms)
+Direct cable: Windows 192.168.1.2  ←→  Mac 192.168.1.3 (2.5G, ICMP p50 0–1ms, exec p50 13ms)
 ```
 
-By default the control plane goes over the **direct cable** (`GW_URL=http://192.168.1.2:8800`): millisecond latency, no tailnet traffic.
+By default the control plane goes over the **direct cable** (`GW_URL=http://192.168.1.3:8800`): millisecond latency, no tailnet traffic.
 If the cable goes down, just switch `GW_URL` to the tailnet-side address; nothing else changes.
 
 > `192.168.1.1` / `192.168.1.2` throughout this document are example addresses; substitute your own subnet.
@@ -48,8 +48,9 @@ The script is **idempotent**; re-running it performs an upgrade. In order, it do
    `app/` is the installation package, `state/` is the data — an upgrade replaces only `app/`, leaving the ledger and logs untouched.
 4. **Full `node --check`** + protocol-layer self-test (it really imports `semantic.mjs` once and parses one task).
 5. Use `sed` to render `deploy/plists/local.dsh.{agent,llmbridge}.plist` into `~/Library/LaunchAgents/`, then `plutil -lint` each one.
-6. `bootout` the four legacy Python services (`gateway` / `wirecmd` / `cmdserver`, if present) and delete their plists, then `bootstrap` the two new services.
-7. Four health checks (see below) + print `INSTALL_OK`.
+6. **Transport encryption**: `DSH_TLS=1` by default; if certificates are missing it calls `deploy/certs.mjs` to generate a CA plus leaf certificate into `$AGENT_HOME/certs`, and writes `DSH_TLS_CERT` / `DSH_TLS_KEY` / `DSH_TLS_REQUIRE=1` into the plist (all three listening ports share this one set).
+7. `bootout` the legacy Python services (`gateway` / `wirecmd` / `cmdserver`, if present) and delete their plists, then `bootstrap` the two new services.
+8. Four health checks (over https with `--cacert` when TLS is on) + print `INSTALL_OK`, then print a snippet you can paste straight into the control plane's `nodes.json`.
 
 Overridable environment variables:
 
@@ -57,11 +58,13 @@ Overridable environment variables:
 | --- | --- | --- |
 | `REPO` | three levels up from the script itself | Repository location, derived automatically |
 | `DSH_AGENT_HOME` | `~/AgentPlatform` | Node root directory (`app/`, `state/`, `logs/` all live under it) |
-| `DSH_GATEWAY_TOKEN` | generated at install time and printed | `X-DSH-Token` for the 8800 API |
-| `DSH_BRIDGE_TOKEN` | generated at install time and printed | Bearer for the 8767 / 8765 execution ports |
+| `DSH_GATEWAY_TOKEN` | none (generated on first install) | `X-DSH-Token` for the 8800 API |
+| `DSH_BRIDGE_TOKEN` | none (generated on first install) | Bearer for the 8767 / 8765 execution ports |
 | `DSH_NODE_ID` | lowercase `hostname -s` | Event id prefix (`<node_id>#<seq>`) |
-| `DSH_GATEWAY_ALLOW` | `127.0.0.1,::1` | IP whitelist for 8800; add the control-plane IP for cross-machine use |
-| `DSH_WIRE_ALLOW` | `127.0.0.1,::1` | IP whitelist for 8767; same as above |
+| `DSH_GATEWAY_ALLOW` | `127.0.0.1,::1` | IP whitelist for 8800. Cross-machine use must pass it explicitly; omitting it yields 403 `peer_not_allowed` |
+| `DSH_WIRE_ALLOW` | same as `DSH_GATEWAY_ALLOW` | IP whitelist for 8767 |
+| `DSH_TLS` | `1` | Set `0` to fall back to plain HTTP explicitly (it warns). When certificates are missing it calls `deploy/certs.mjs` by default |
+| `DSH_TLS_SAN` | host name and addresses | Extra SANs (comma separated); add the tailnet name when going over tailnet |
 | `DSH_LEASE_TTL_S` | protocol layer 60 | Validity of a single execution lease; lower it only when troubleshooting |
 | `DSH_HEARTBEAT_MS` | protocol layer 10000 | Node lease-renewal interval |
 | `DSH_SUSPECT_AFTER_MS` | protocol layer 45000 | Node-side `alive` threshold of `/list_workers` (must carry the same value as the control-plane criterion) |
@@ -70,9 +73,16 @@ Overridable environment variables:
 | `ORCHESTRATOR_EVENTS` | `on` | Set `off` to force polling (troubleshooting / A-B) |
 | `DSH_WORKTREE_HOME` | `<DSH_AGENT_HOME>/worktrees` | Parent directory for isolated worktrees. Deliberately outside the repository, otherwise every task directory would show up in the user's `git status` |
 
-Example: `DSH_GATEWAY_ALLOW=192.168.1.1 DSH_AGENT_HOME=$HOME/AgentPlatform ./deploy/mac/install.sh`
+Both tokens have **no default**: when not passed they are generated on the spot with `crypto.randomBytes(16)`, written to `$AGENT_HOME/tokens.env` (0600), and printed at the end; re-running `install.sh` reuses the values in the installed plist, so it never swaps out a token you are already using.
 
-> The allowlist admits loopback only by default. **For any other machine you must pass `DSH_GATEWAY_ALLOW=<control-plane IP>`** (comma-separated; add the tailnet address too if you use it). Miss it and you get `403 peer_not_allowed`.
+Example (cross-machine deployment, explicitly allowing the control plane):
+
+```bash
+DSH_GATEWAY_ALLOW=192.168.1.2 DSH_AGENT_HOME=$HOME/AgentPlatform ./deploy/mac/install.sh
+```
+
+> The whitelist allows only loopback by default. That is deliberate: a default configuration should not decide whom to trust on the user's behalf.
+> Forgetting it shows up as the control plane getting 403 `peer_not_allowed` — treat that as a missing configuration step, not a fault.
 
 > **It must run in a shell without a sandbox**: Terminal.app, SSH, and launchd-managed processes all work.
 > Some IDE built-in terminals (such as WorkBuddy) carry a sandbox, where `launchctl bootstrap` reports
@@ -82,18 +92,35 @@ Example: `DSH_GATEWAY_ALLOW=192.168.1.1 DSH_AGENT_HOME=$HOME/AgentPlatform ./dep
 > killing the very process carrying the command, so the command result is guaranteed to be lost. If remote execution really is the
 > only option, use a detached approach (`spawn` a `setsid` child process that writes a log, then poll the log).
 
-### 2. Windows: Start the Control Plane
+### 2. Windows: Write the Node Manifest, Start the Control Plane
+
+First tell the control plane where the Mac is and why it should trust it. `install.sh` prints a snippet at the end that you can paste straight into `$DSH_AGENT_HOME/nodes.json` (default `runtime/nodes.json`):
+
+```json
+{
+  "version": 1,
+  "self": "mac-mini",
+  "nodes": {
+    "mac-mini": {
+      "url": "https://mac-mini.local:8800",
+      "wire": "https://mac-mini.local:8767",
+      "ca": "C:/Users/<you>/AgentPlatform/certs/ca.pem",
+      "token_env": "GW_TOKEN",
+      "allow": ["<this-pc-ip>"]
+    }
+  }
+}
+```
+
+`GW_TOKEN` holds the gateway token printed by the node. It also runs without a manifest (defaulting to `http://127.0.0.1:8800`), but that means the node is on this machine — for a cross-machine setup the first question should be "is the manifest written?", not "is the token wrong again".
 
 ```powershell
-# point at the Mac node: the address is the node IP, the tokens are what install.sh printed
-$env:GW_URL="http://192.168.1.2:8800"; $env:GW_TOKEN="<gateway token>"
-$env:DSH_BRIDGE_TOKEN="<execution-channel token>"
-
-node nodes/win/llm-bridge.mjs                                   # optional; the orchestrator starts it automatically
+$env:GW_TOKEN="<gateway token>"   # or set it as a user environment variable; don't put it in a file
+node nodes/win/llm-bridge.mjs     # optional; the orchestrator starts it automatically
 node orchestrator/orchestrator.mjs --plan orchestrator/plans/demo-pipeline.json
 ```
 
-Without `GW_URL` the default is `http://127.0.0.1:8800` — only enough when the node and the control plane are the same machine.
+Run `node bin/ap.mjs nodes` first and check the three lines — address, token source, CA — before running a plan. A mistake then surfaces immediately as `cert_untrusted` or a 403 instead of a task waiting to time out.
 
 Node ≥ 24 (`node:sqlite` usable without flags), repository at any path (all paths are derived from the script's own location, see `core/paths.mjs`).
 The LLM egress `nodes/win/llm-bridge.mjs` listens on `127.0.0.1:8899`, reads the account token from `%USERPROFILE%\.dsh\.credentials.yaml`,
@@ -108,11 +135,11 @@ so on startup the orchestrator first probes 8899 over TCP and, if it is not up, 
 node deploy/check.mjs
 ```
 
-Seven checks chained together: local LLM bridge → node `/health` (including `workers>0`) → direct channel `/ping` →
+It checks each link: local LLM bridge → node `/health` (including `workers>0` and `tls`) → direct channel `/ping` →
 actually submit a shell task and poll it to a terminal state → protocol boundary assertions → dual-implementation parity. Any failure gives `exit 1`, so it can hang straight off CI.
+It also prints one dedicated line for **whether transport is encrypted**: `https` shows PASS, plaintext shows INFO and points at `deploy/certs.mjs`.
 
-Address overrides: `GW_URL` / `GW_TOKEN` / `LOCAL_LLM_URL` / `WIRE_URL` / `DSH_BRIDGE_TOKEN`.
-With no `GW_TOKEN` the script exits immediately (`exit 2`) instead of firing an empty token at a 401.
+Addresses come from `nodes.json` (see `ap nodes`); `GW_URL` / `GW_TOKEN` / `WIRE_URL` / `DSH_BRIDGE_TOKEN` are temporary overrides only, and `LOCAL_LLM_URL` overrides the local LLM bridge.
 
 ## Updating (Use swap.sh for Routine Upgrades, Not install.sh)
 
@@ -206,7 +233,8 @@ and one package built with `runtime/` included explains why (hundreds of histori
 
 Two pitfalls:
 
-1. **This package is a control plane for your own machines**, not a general-purpose library: it ships no default tokens,   (they are generated at install time). If you really do publish to the npm registry, decide first who installs it and which,   machines it talks to. `npm pack` / `npm i -g <path or tgz>` are unrelated to private, so in-team distribution works as usual.
+1. **This is a control plane, not a general-purpose library.** The repository ships no default tokens (tokens are generated at install time, or read from `token_env` in `nodes.json`), but before publishing to public npm you should still think about who installs it and which machine it will connect to — the moment it is installed it starts talking to a node.
+   `npm pack` / `npm i -g <path or tgz>` have nothing to do with `private`; in-team distribution works as usual.
 2. **With a global install the data directory sits inside `node_modules`**: the ledger gets deleted along with the package. After installing, set
    `DSH_AGENT_HOME` first (for example `~/.agent-platform`); `ap doctor` prints a `!` reminder when it detects this situation.
 
@@ -268,12 +296,47 @@ Two launchd services (`~/Library/LaunchAgents/local.dsh.*.plist`, all with `RunA
 
 ## The Direct Cable
 
-Just give both ends fixed addresses: Windows static `192.168.1.1/24`, and the Mac takes `192.168.1.2/24` by DHCP or statically.
+Just give both ends fixed addresses: Windows static `192.168.1.2/24`, and the Mac takes `192.168.1.3/24` by DHCP or statically.
 The project does not depend on it for business logic; it only compresses the path from the control plane to the node down to a single hop: measured ICMP p50 0ms, TCP handshake p50 2ms,
 `/exec` p50 13ms, two orders of magnitude faster than relaying through Tailscale DERP (800ms+).
 
 **Be careful not to let this link steal the default route** — if you hand it a router/DNS, the Mac's default gateway will point at 88.1, which has no egress,
 and Tailscale drops offline immediately (measured: curl times out at 21s, peer online=false).
+
+## Transport Encryption (TLS)
+
+All three listening ports can serve HTTPS from one shared certificate.
+
+```bash
+node deploy/certs.mjs                      # CA + leaf certificate → $DSH_AGENT_HOME/certs
+node deploy/certs.mjs --check              # read back subject / SAN / validity / sha256
+node deploy/certs.mjs --san DNS:mac.tailnet.ts.net   # add a SAN
+```
+
+On the node side (`install.sh` already does this by default):
+
+```bash
+export DSH_TLS_CERT=$HOME/AgentPlatform/certs/node.pem
+export DSH_TLS_KEY=$HOME/AgentPlatform/certs/node-key.pem
+export DSH_TLS_REQUIRE=1        # no certificate means no start; never silently fall back to plaintext
+```
+
+On the control plane, tell the client what to trust — pick one of three:
+
+| Approach | How | When to use it |
+| --- | --- | --- |
+| Trust the whole CA | `GW_CA=certs/ca.pem` or `ca` in `nodes.json` | The node rotates certificates, or one control plane talks to several nodes |
+| Pin the fingerprint only | `pin` / `GW_PIN` (sha256) | You do not want to distribute a CA file and can accept editing one line when the certificate rotates |
+| Mutual TLS | server `DSH_TLS_CLIENT_CA=<ca>`, client `GW_CLIENT_CERT`/`GW_CLIENT_KEY` | You want more than encryption: only machines presenting a certificate may connect |
+
+Three counter-intuitive points, up front:
+
+- **A pin is not "skip certificate validation".** With a pin but no CA, the connection fails during the trust phase (`cert_untrusted`) and never reaches the fingerprint comparison. Either provide the CA, or set `GW_INSECURE=1` explicitly (troubleshooting only).
+- **The certificate SAN must contain the name you actually connect with.** Connecting by IP needs an IP SAN; connecting by host name needs a DNS SAN. `deploy/certs.mjs` collects the host name and every non-loopback IPv4 by default — re-run it after a network change.
+- **`DSH_TLS_REQUIRE=1` with unreadable certificates is a startup failure.** That is deliberate: half-open TLS is more dangerous than plainly saying it is off.
+
+Troubleshooting: `ap nodes` shows whom the control plane thinks it should trust; `curl --cacert <ca> https://<host>:8800/health` shows the node self-reported
+`tls` block (`enabled` / `min_version` / `subject` / `san` / `sha256`).
 
 ## Tailscale Service (Optional)
 
@@ -286,8 +349,8 @@ tailscale serve status
 
 ```powershell
 node deploy/check.mjs                                                            # full chain
-curl.exe -s -H "X-DSH-Token: <token>" http://192.168.1.2:8800/health            # node only
-curl.exe -s -H "X-DSH-Token: <token>" http://192.168.1.2:8800/protocol          # whether the protocol layer is loaded
+curl.exe -s -H "X-DSH-Token: <token>" http://192.168.1.3:8800/health            # node only
+curl.exe -s -H "X-DSH-Token: <token>" http://192.168.1.3:8800/protocol          # whether the protocol layer is loaded
 node orchestrator/cli.mjs health                                                 # same, through the client
 ```
 
@@ -324,7 +387,7 @@ node deploy/check.mjs                   # 8/8 PASS
 | `install.sh` loses the connection halfway through | The script restarted the service carrying the command | Run it detached, or execute it directly on the Mac itself |
 | A task hits `acp timeout: initialize` after 60s | The DSH entry resolved to a relative path (`APPDATA` is null in a minimal environment) | Candidate probing and early-`exit` detection have been added in `core/acp.mjs#resolveDshEntry()`; verify `DSH_ENTRY` when moving machines |
 | `events: 0 received` in the control-plane log | The event stream never connected (403 whitelist / port unreachable) and it degraded to polling automatically | Affects speed only, not correctness; to restore the event stream, add the control plane's egress IP to the node's `DSH_GATEWAY_ALLOW` |
-| `GET /events` returns `403 peer_not_allowed` | The node API's IP whitelist does not contain the source address (loopback only by default) | Add the source IP to `DSH_GATEWAY_ALLOW` in the plist, then restart `local.dsh.agent` |
+| `GET /events` returns `403 peer_not_allowed` | The node API's IP whitelist does not contain the source address (by default only the cable address 192.168.1.2 and 127.0.0.1) | Add the source IP to `DSH_GATEWAY_ALLOW` in the plist, then restart `local.dsh.agent` |
 | A task stays at `verifying` forever | The control plane never wrote the verdict back (process killed, network dropped), or a manual submission never called `/resolve_verification` | The node will **not** re-run it by itself (re-running would duplicate side effects); restarting the control plane re-adopts that task_id and fills in the verdict, or do it manually with `POST /resolve_verification {task_id, verdict:"failed", reason}` |
 | Submitting a task returns 422 `protocol_violation` | The request body does not conform to `protocol/schemas` | Fix the field names according to the returned `path + message` |
 | Submitting a task returns 400 `prompt_required` | The client sent no `Content-Length`, so the chunked body was ignored by the node | Set `Content-Length` explicitly (`fetchJson` in `core/http.mjs` already handles this) |

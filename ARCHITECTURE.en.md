@@ -225,6 +225,24 @@ Three hard rules:
 2. **Do not throw; return `stage`.** `'read' | 'schema' | 'graph' | 'ok'`. Each caller exits in its own language: CLI exit 2, HTTP 4xx, a red row in the console. One shared `throw` would make "file not found" and "plan has a cycle" the same error.
 3. **Machine-checked on two levels.** R28/R29 stop "a second copy"; `core/test/plan.mjs` (17 assertions) stops "the only copy is wrong" — including the counter-proof that reversing the order gets rejected, and that a bare `parse` function and a `{parse}` object must reach the same verdict. That last one bit us during this refactor: passing the wrong shape does not throw, it silently degrades to a structural check and "protocol strict validation" becomes an empty phrase.
 
+## 1.70 Who owns transport and the node manifest
+
+Three things, each with exactly one home; nobody writes them a second time:
+
+| Who | Only does | Must not |
+|------|---------|-----------|
+| `core/nodes.mjs` | Parses `nodes.json` (default `$DSH_AGENT_HOME/nodes.json`, overridable with `DSH_NODES_FILE`) and answers "which node, which token, which CA, who is allowed"; environment variables always beat the file | Connect, retry, judge whether a node is alive |
+| `core/tls.mjs` | Reads certificates and switches, produces server/client options; `describeServerTls` lets `/health` describe itself; `checkPin` verifies a fingerprint | Open connections, know anything about the business |
+| `deploy/certs.mjs` | Generates a CA plus a leaf certificate with openssl, collects SANs, prints the snippets both sides need | Edit your config, read tokens |
+
+Three hard agreements:
+
+1. **Declaring TLS means TLS.** With `DSH_TLS_REQUIRE=1` and no certificate, startup throws `tls_required` instead of silently falling back to plaintext — "looks encrypted" is worse than "said plainly it is not".
+2. **All three listeners share one set of parameters.** `nodes/mac/agent.mjs` computes `serverTls()` once at startup and 8800 / 8767 / 8765 all use it. Reading the environment once per listener eventually produces the half-broken state where the API is https and the event stream is still plaintext (R32 exists for that).
+3. **Addresses are not hardcoded.** The built-in default is loopback only; cross-machine is explicit configuration. R30 treats "a `192.168.x.x` literal or a `gw-xxxxxxxx` token in source" as a violation, because a baked-in LAN address means shipping one person's network as the product default.
+
+One trap worth remembering: `checkPin` runs only when `socket.authorized !== false`. A request with a pin but no CA fails at the trust step first, and comparing the fingerprint there would report "certificate missing" when the truth is "I do not trust this certificate".
+
 ## 1.5 What layer `core/` is
 
 `core/` is not a seventh layer; it is the **cross-layer reusable implementation base**: any layer may import it, but it carries no business judgment itself.
@@ -240,6 +258,8 @@ The rule is simple — what **both platforms need and that contains no business 
 | `core/gateway-client.mjs` | L1 | Node API client (its only callers must be the control plane) |
 | `core/acp.mjs` · `core/llm-bridge.mjs` | L4 | ACP driver and the Anthropic bridge; **both ends run the same file** |
 | `core/worktree.mjs` | L4 | Create/remove an isolated worktree; `git worktree` appears only here |
+| `core/nodes.mjs` | L1 + L3 | The single parser of the node manifest (`nodes.json`): address, token, allowlist, certificate paths; precedence "env > manifest > local default". Nothing else may assemble an address or a token |
+| `core/tls.mjs` | Everything | The single source of TLS parameters: server options, client CA/cert, fingerprint normalisation and verification. Nothing else may call `https.createServer` or assemble `rejectUnauthorized` itself |
 | `core/i18n.mjs` | Everything | The single resolution point for UI language (`--lang` / `AP_LANG` / locale), and the only file allowed to read them |
 
 This rule solves a real v1 problem: the same ACP driver used to be written twice, once in Windows'
@@ -307,7 +327,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 
 ## 6. How boundaries are verified
 
-`protocol/check-boundaries.mjs` compiles the 28 rules of `boundaries.json` into 104 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
+`protocol/check-boundaries.mjs` compiles the 31 rules of `boundaries.json` into 261 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
 
 | Rule | What the assertion checks |
 |------|---------|
@@ -336,6 +356,9 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 | R27 | The MCP adapter writes frames to stdout only: `sdk/mcp.mjs` must not contain `console.log(` |
 | R28 | Plan loading has one decision point: the five call sites must not call `validatePlan(` / `checkGraph(` themselves (miss one layer or reverse the order and a broken plan looks runnable) |
 | R29 | Terminal width has one implementation: `bin/ap.mjs` and `bin/start.mjs` must not define their own `dw` / `pad` / `width` |
+| R30 | The node address and token have one source: no layer may contain a `192.168.x.x` literal or a hardcoded token shaped like `gw-xxxxxxxx` (examples in comments are caught too — the rule grants no exemption, so "only a comment" cannot become a back door) |
+| R31 | TLS is implemented only in `core/http.mjs` / `core/tls.mjs`: nothing else may call `https.createServer(` or assemble `rejectUnauthorized:` |
+| R32 | All three listeners share one set of TLS parameters: `nodes/mac/agent.mjs` must not read `DSH_TLS_CERT` / `DSH_TLS_KEY` itself |
 
 R4 was once written as absent ("must not inline the four-class list"), and the semantic layer itself ended up flagged as a violation — **rules must be checked for self-consistency too**; it has been changed to present.
 
@@ -354,5 +377,5 @@ R4 was once written as absent ("must not inline the four-class list"), and the s
 - **A re-run does not inherit the previous execution parameters**: the same `task_id` is reused across plans (it is normal for two plans to both have `verify`), and the node resets fields such as `cwd` to "the values of this request", never carrying over the previous row. This once caused "the file is clearly there, yet `test -f` stably exits 1".
 - **`run` resumes by default rather than starting over**: tasks already terminal in the ledger `runtime/state/<plan_id>.json` are not executed again (reconnect recovery relies on it); to start over, delete the ledger or point `--state` at another directory.
 - **`suspect` only judges, it does not act**: there is no policy "mark failed after N minutes unreachable" and no automatic cancellation; for now a human looks at `observe` and decides. This is intentional — declaring death automatically is more dangerous than waiting when side effects are unknown.
-- **HTTPS is only on the tailnet side**: wired 8767/8800 are plaintext HTTP, relying on a fixed IP allowlist rather than TLS; the allowlist admits loopback only by default, so the peer must be added explicitly.
+- **TLS is optional but mandatory once declared**: all three listeners can serve HTTPS (generate a local CA with `deploy/certs.mjs`), and `DSH_TLS_REQUIRE=1` fails immediately when the certificate is missing. The default is still plaintext HTTP limited to loopback — because a default configuration should not decide whom to trust on your behalf.
 - **The Planner is deliberately not done**: given the user's repositioning of the scheduling layer (multi-task progress, artifact transfer, log analysis), automatic decomposition and re-planning are out of this layer's scope.

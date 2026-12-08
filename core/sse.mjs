@@ -14,6 +14,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { StringDecoder } from 'node:string_decoder';
+import { clientTls } from './tls.mjs';
 
 const IDLE_TIMEOUT_MS = 45000;
 const HEARTBEAT_MS = 15000;
@@ -203,7 +204,7 @@ export async function sseStream(ctx, { since = 0, replay, subscribe, heartbeatMs
  * 空闲超时会主动判死：服务端每 15s 发一次心跳注释，45s 什么都没收到就认为
  * 这条流已经废了（NAT 超时、代理断连都不会发 FIN，不主动判就会看起来「连着」）。
  */
-export function openEventStream(url, { headers = {}, onEvent, onOpen, onError, heartbeatMs = HEARTBEAT_MS, idleTimeoutMs = IDLE_TIMEOUT_MS } = {}) {
+export function openEventStream(url, { headers = {}, onEvent, onOpen, onError, tls = null, pin = '', heartbeatMs = HEARTBEAT_MS, idleTimeoutMs = IDLE_TIMEOUT_MS } = {}) {
   const u = new URL(url);
   const isTls = u.protocol === 'https:';
 
@@ -240,14 +241,34 @@ export function openEventStream(url, { headers = {}, onEvent, onOpen, onError, h
 
   const start = async () => {
     const client = isTls ? https : http;
+    /**
+     * TLS 参数与 core/http.mjs 走同一个入口（core/tls.mjs）。
+     * 事件流是最容易漏掉的一条通道：主请求都上了 https，流还在明文，
+     * 表现就是「看起来能用，但每 15 秒的心跳在裸奔」。
+     */
+    const reqOpts = {
+      host: u.hostname,
+      port: u.port || (isTls ? 443 : 80),
+      path: u.pathname + u.search,
+      method: 'GET',
+      headers: Object.assign({ Accept: 'text/event-stream', 'Cache-Control': 'no-cache' }, headers),
+    };
+    if (isTls) {
+      try {
+        const o = clientTls(u, tls || {});
+        if (o) {
+          if (o.ca) reqOpts.ca = o.ca;
+          if (o.cert) reqOpts.cert = o.cert;
+          if (o.key) reqOpts.key = o.key;
+          if (o.rejectUnauthorized !== undefined) reqOpts.rejectUnauthorized = o.rejectUnauthorized;
+        }
+      } catch (e) {
+        finish({ error: e.code || 'tls_config_invalid', detail: e.message });
+        return;
+      }
+    }
     req = client.request(
-      {
-        host: u.hostname,
-        port: u.port || (isTls ? 443 : 80),
-        path: u.pathname + u.search,
-        method: 'GET',
-        headers: Object.assign({ Accept: 'text/event-stream', 'Cache-Control': 'no-cache' }, headers),
-      },
+      reqOpts,
       (res) => {
         if (res.statusCode !== 200) {
           let body = '';

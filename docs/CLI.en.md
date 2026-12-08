@@ -54,6 +54,7 @@ ap help                       # afterwards it works from any directory
 | `ap console` | Starts the Web console | `node orchestrator/console/server.mjs` |
 | `ap node <subcommand>` | Node client (submit / wait / logs / artifacts / verification…) | `node orchestrator/cli.mjs …` |
 | `ap agents [--plan <plan>]` | Agent declaration table and rules; with `--plan`, shows who each task is assigned to | none (reads `agents.json`; selection logic lives in `core/agents.mjs`) |
+| `ap nodes` | Show which node you talk to, where the token and CA come from, who is allowed | `--json` |
 | `ap doctor` | Health check: node, directories, plans, ledgers, node, ports | none |
 | `ap deploy check` | End-to-end four-layer health check | `node deploy/check.mjs` |
 | `ap deploy push` | Packages, uploads and hot-swaps the Mac node | `node deploy/push-mac.mjs` |
@@ -248,6 +249,69 @@ and the "console port" check in `ap doctor` uses the same copy — one question 
 
 For details see the "Web console" section of the README.
 
+### ap nodes
+
+`ap node` bypasses the orchestrator to talk to a node directly; `ap nodes` answers "which node am I actually talking to, and why do I trust it". Two different questions.
+
+```text
+$ ap nodes
+清单 D:\src\agent-platform\runtime\nodes.json（不存在，用默认值）
+  节点        （未指定）
+  地址        http://127.0.0.1:8800
+  令牌        没有
+  CA          （未配置）
+  pin         （未配置）
+  监听        0.0.0.0:8800
+  放行        127.0.0.1, ::1
+```
+
+With a manifest in place (`$DSH_AGENT_HOME/nodes.json`):
+
+```text
+$ ap nodes
+清单 D:\src\.tmp-nodes-demo\nodes.json
+  节点        mac-mini
+  地址        https://mac-mini.local:8800
+  直连        https://mac-mini.local:8767
+  令牌        没有
+  CA          D:\src\.tmp-nodes-demo\certs\ca.pem
+  pin         3f9a…c0503
+  监听        0.0.0.0:8800
+  放行        100.79.62.10, 192.168.3.229
+  ! 没有令牌（GW_TOKEN 或 nodes.json 的 token_env 都没给）
+```
+
+(The field labels are Chinese because the screen was captured in the default language; `AP_LANG=en` renders them in English.)
+
+The manifest looks like this (relative paths resolve against its own directory, so certificates can live next to it):
+
+```json
+{
+  "version": 1,
+  "self": "mac-mini",
+  "nodes": {
+    "mac-mini": {
+      "url": "https://mac-mini.local:8800",
+      "wire": "https://mac-mini.local:8767",
+      "ca": "certs/ca.pem",
+      "pin": "<sha256 hex>",
+      "token_env": "GW_TOKEN",
+      "bind": "0.0.0.0",
+      "port": 8800,
+      "allow": ["<control-plane-ip>"]
+    }
+  }
+}
+```
+
+Precedence is "environment variable > manifest entry > built-in default" (`127.0.0.1:8800`, loopback-only allowlist). Three things that bite:
+
+- **Do not put the token in the file** — write `token_env` naming an environment variable. A literal `token` still works but raises a warning (the file may end up committed).
+- **A broken manifest is an error, not "unconfigured"**: malformed JSON is a `✗` because silently falling back to the default makes you believe you are talking to A while it is B.
+- **`https` with neither CA nor pin** warns: those requests will fail with `cert_untrusted` rather than silently being accepted.
+
+`--json` is for scripts (the token is masked as `***`, the CA as `<set>`). `ap doctor`'s "node address" row reads the same conclusion, so the two never disagree.
+
 ### ap node
 
 ```bash
@@ -329,7 +393,7 @@ An occupied port is printed together with the occupant (`core/ports.mjs`), so yo
 ### ap test
 
 ```bash
-ap test                  # run all 25 steps of test:all, stopping at the first failure
+ap test                  # run all 26 steps of test:all, stopping at the first failure
 ap test console          # run only the step whose name contains console (substring match)
 ap test lease
 ```
@@ -352,7 +416,15 @@ Delegated commands pass their exit codes through unchanged — that is what lets
 | Variable | Purpose |
 | --- | --- |
 | `AP_NODE` | Path to the real node. It must be set when running `ap` inside an Electron host (`process.execPath` points at the Electron binary), otherwise execution is refused — spawning a `.mjs` with Electron would pull up another Electron |
-| `GW_URL` / `GW_TOKEN` | Execution node address and token (used by `ap node*`, `ap doctor`, `ap pull`), default `http://127.0.0.1:8800`; for a remote node set the address and the token that `install.sh` printed |
+| `GW_URL` / `GW_TOKEN` | Override the node address and token (the default reads `nodes.json`, see `ap nodes`); with neither set nor a manifest, `http://127.0.0.1:8800` |
+| `DSH_NODES_FILE` | Use a different node manifest; default `$DSH_AGENT_HOME/nodes.json` |
+| `GW_CA` / `DSH_TLS_CA` | Which CA to trust (for a server or a self-signed CA). Unset uses the system trust store |
+| `GW_PIN` | Certificate fingerprint (sha256, colons and uppercase accepted). A pin without a CA still fails with `cert_untrusted` first — a pin is not a "skip certificate validation" switch |
+| `GW_INSECURE` | `1` disables client certificate validation. Temporary debugging only |
+| `DSH_TLS_CERT` / `DSH_TLS_KEY` | Server certificate and key (shared by all three listeners; only `core/tls.mjs` reads them) |
+| `DSH_TLS_REQUIRE` | `1` means startup fails without a certificate instead of silently falling back to plaintext |
+| `DSH_TLS_CLIENT_CA` | When set, enables mutual TLS (clients must present a certificate) |
+| `DSH_TLS_MIN_VERSION` | Minimum TLS version, default `TLSv1.2` |
 | `GW_TIMEOUT_MS` | Timeout of a single node request, default 60000 |
 | `DSH_AGENT_HOME` | Changes the data directory (ledgers / artifacts / work trees all live under it), default `<repo>/runtime` |
 | `CONSOLE_HOST` / `CONSOLE_PORT` | Console listen address and port, default `127.0.0.1:8790` |

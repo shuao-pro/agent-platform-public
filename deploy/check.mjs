@@ -3,7 +3,7 @@
  * 端到端健康检查（在 Windows 控制面执行）。
  *
  *   node deploy/check.mjs
- *   GW_URL=http://192.168.1.2:8800 GW_TOKEN=xxx node deploy/check.mjs
+ *   GW_URL=https://<node-host>:8800 GW_TOKEN=xxx node deploy/check.mjs
  *
  * 覆盖四层：本机 LLM 桥 → 执行节点 API → 直连执行通道 → 协议一致性。
  * 任一项失败即以非零码退出，可挂进 CI。
@@ -15,6 +15,8 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getLang, pickLang, setLang, stripLangArgs, t } from "../core/i18n.mjs";
+import { controlNode, tlsOf } from "../core/nodes.mjs";
+import { fetchJson } from "../core/http.mjs";
 
 // 语言：--lang/-L 或 AP_LANG（ap deploy check 会把 AP_LANG 传下来）。
 const LANG_PICK = stripLangArgs(process.argv.slice(2));
@@ -23,21 +25,37 @@ process.env.AP_LANG = getLang();
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
-const GW_URL = process.env.GW_URL || "http://127.0.0.1:8800";
-const GW_TOKEN = process.env.GW_TOKEN || "";
-const LOCAL_LLM = process.env.LOCAL_LLM_URL || "http://127.0.0.1:8899";
-const WIRE = process.env.WIRE_URL || "http://127.0.0.1:8767";
-const BRIDGE_TOKEN = process.env.DSH_BRIDGE_TOKEN || "";
-
-// 凭据没有默认值：仓库里不留令牌，部署时从环境变量给。
-// 不设就直接说清楚，比让人对着一串 401 猜快得多。
-if (!GW_TOKEN) {
-  console.error(t(
-    "需要 GW_TOKEN（执行节点的网关令牌）：GW_TOKEN=<令牌> node deploy/check.mjs",
-    "GW_TOKEN is required (the execution node's gateway token): GW_TOKEN=<token> node deploy/check.mjs",
-  ));
+/**
+ * 地址、令牌、证书一律走 core/nodes.mjs：环境变量 > nodes.json > 本机默认。
+ * 这个脚本以前把内网 IP、网关令牌、桥令牌写死在源码里，等于把某个人的
+ * 网络拓扑当成了产品默认值 —— 换一台机器跑就全错，还会被误当成「检查通过」。
+ */
+let CONF;
+try {
+  CONF = controlNode();
+} catch (e) {
+  console.log(t("节点配置有误：", "node config is invalid: ") + e.message);
   process.exit(2);
 }
+const GW_URL = CONF.url;
+const GW_TOKEN = CONF.token;
+const LOCAL_LLM = process.env.LOCAL_LLM_URL || "http://127.0.0.1:8899";
+/**
+ * 直连通道的地址：清单里写了就用；否则按网关地址换端口推出来
+ * （同一台机器，8800 是 API、8767 是直连口）。协议也跟着网关走，
+ * 以免「API 已经上 https、直连还去捅 8767 的明文口」。
+ */
+const WIRE = CONF.wire || (() => {
+  try {
+    const u = new URL(GW_URL);
+    u.port = "8767";
+    return u.origin;
+  } catch {
+    return "http://127.0.0.1:8767";
+  }
+})();
+// 直连口用自己的令牌；没配就跳过那一项，不要拿网关令牌去猜。
+const BRIDGE_TOKEN = process.env.DSH_BRIDGE_TOKEN || "";
 
 let failed = 0;
 function line(ok, name, detail) {
@@ -45,22 +63,22 @@ function line(ok, name, detail) {
   console.log((ok ? "PASS " : "FAIL ") + name.padEnd(28) + (detail ?? ""));
 }
 
-function req(url, { headers = {}, timeout = 8000, method = "GET", body = null } = {}) {
-  const u = new URL(url);
-  const mod = u.protocol === "https:" ? https : http;
-  return new Promise((resolve) => {
-    // gateway 用 Content-Length 读 body；不显式给长度时会走 chunked，导致 Python 侧读到空体。
-    const hdrs = body ? { ...headers, "Content-Length": Buffer.byteLength(body) } : headers;
-    const r = mod.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method, headers: hdrs, timeout }, (res) => {
-      let d = "";
-      res.on("data", (c) => (d += c));
-      res.on("end", () => resolve({ status: res.statusCode, body: d }));
-    });
-    r.on("timeout", () => { r.destroy(); resolve({ status: 0, body: "timeout" }); });
-    r.on("error", (e) => resolve({ status: 0, body: e.code || e.message }));
-    if (body) r.write(body);
-    r.end();
+/**
+ * 所有请求走 core/http.mjs 的 fetchJson：TLS 参数、Content-Length、超时
+ * 只在那里实现一次。之前这里自带一份 http/https 分支，于是「API 上了 https、
+ * 检查脚本还在明文」这种半瘫状态可以安静地存在很久。
+ */
+async function req(url, { headers = {}, timeout = 8000, method = "GET", body = null } = {}) {
+  const r = await fetchJson(url, {
+    method,
+    body: body || undefined,
+    headers,
+    timeoutMs: timeout,
+    tls: tlsOf(CONF),
+    pin: CONF.pin || undefined,
   });
+  const text = r.text || (r.error ? "error: " + r.error : "");
+  return { status: r.status, body: text };
 }
 
 // 1) 本机 LLM 桥：ACP 运行时靠它出网。
@@ -99,6 +117,13 @@ let h = {};
 try { h = JSON.parse(health.body); } catch {}
 line(health.status === 200 && h.ok === true, t("执行节点 /health", "execution node /health"), health.status + " " + (h.node_id || health.body.slice(0, 60)));
 line((h.workers || 0) > 0, t("执行节点 workers", "execution node workers"), String(h.workers));
+/**
+ * 传输层。明文不算失败（单机与局域网里很常见），但必须打出来 ——
+ * 「网线通道是明文」这件事以前只写在 README 的已知限制里，跑检查的人看不到。
+ */
+if (h.tls && h.tls.enabled) line(true, t("传输加密", "transport encryption"), "https · " + (h.tls.alt || ""));
+else console.log("INFO " + t("传输加密", "transport encryption").padEnd(28) + t("明文 http（加密：node deploy/certs.mjs 然后给节点设 DSH_TLS_CERT/DSH_TLS_KEY）", "plain http (encrypt: node deploy/certs.mjs, then set DSH_TLS_CERT/DSH_TLS_KEY on the node)"));
+if (!GW_TOKEN) line(false, t("节点令牌", "node token"), t("没有令牌：设 GW_TOKEN，或写进 nodes.json 的 token_env", "no token: set GW_TOKEN, or point nodes.json token_env at one"));
 
 // 3) 直连通道（可选，但控制面默认走它）
 const wire = await req(WIRE + "/ping");

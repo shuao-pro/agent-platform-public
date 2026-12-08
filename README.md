@@ -197,24 +197,41 @@ console.log(run.detail.progress, run.detail.critical_path);  // 统计来自控�
 ## 验证基线
 
 ```bash
-node protocol/check-boundaries.mjs   # 104 assertions
+node protocol/check-boundaries.mjs   # 261 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）
 ```
 
-共二十五项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十四项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
+共二十六项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十五项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
 
 ## 语言
 
 命令行和控制台都是双语的：`ap --lang en …` 或 `AP_LANG=en`（默认中文）。文案在 `core/i18n.mjs` 一处 `t(中文, English)` 双写，服务器返回的数据与计划里的正则不翻。
 文档有英文版：[`README.en.md`](./README.en.md)、[`ARCHITECTURE.en.md`](./ARCHITECTURE.en.md)、[`docs/CLI.en.md`](./docs/CLI.en.md)、[`docs/SDK.en.md`](./docs/SDK.en.md)。
 
+## 传输与节点清单
+
+节点在哪、令牌从哪来、要不要加密 —— 三件事各只有一个落点，改一处就够。
+
+| | 唯一来源 | 说明 |
+|---|---|---|
+| 地址 · 令牌 · 放行 | `nodes.json`（默认 `$DSH_AGENT_HOME/nodes.json`） | 优先级：环境变量 `GW_URL`/`GW_TOKEN` > 清单条目 > 本机默认 `127.0.0.1:8800`。文件里只写 `token_env` 指到哪一枚令牌，别把令牌提交进仓库 |
+| 证书与 TLS 参数 | `core/tls.mjs` | 三个监听口（8800 / 8767 / 8765）共用一份；`DSH_TLS_REQUIRE=1` 却没有证书时直接失败，不静默退成明文 |
+| 证书从哪来 | `deploy/certs.mjs` | openssl 生成本地 CA + 叶子证书（SAN 自动收本机域名与地址），末尾打印两端要填的片段 |
+
+```bash
+node deploy/certs.mjs          # 生成到 $DSH_AGENT_HOME/certs
+node deploy/certs.mjs --check  # 读回 subject / SAN / 有效期 / sha256
+ap nodes                       # 现在实际连的是哪台、令牌来自哪、信哪张 CA
+node deploy/check.mjs          # 传输加密时这一行会写 TLS
+```
+
+放行名单默认只含 `127.0.0.1` 与 `::1`：跨机第一次连会拿到 403 `peer_not_allowed`，这是设计如此 —— 把对方地址写进 `allow`（或设 `DSH_GATEWAY_ALLOW`）即可。走 tailnet 就把 tailnet 地址写进去，CN 用域名、不要用 IP，证书 SAN 要对得上。
+
 ## 已知限制
 
 - `suspect` 之后要不要升级为失败、要不要人工介入，目前由人看 `observe` 决定，没有自动策略。
-- 网线通道是明文 HTTP，靠固定 IP 白名单而非 TLS；只有 tailnet 侧有 TLS。
-- 节点 API（8800）的白名单默认只放行 `127.0.0.1` 与 `::1`；换任何一台机器（网线或 tailnet）都要先把控制面地址加进 `DSH_GATEWAY_ALLOW`。
 - Codex / Claude Code 尚未作为 runtime 接入，当前由 DSH 自身承担同等职责。
 - Windows 侧无开机自启（系统策略拒绝注册），靠 orchestrator 启动时 TCP 探测自愈拉起 LLM 桥。
 

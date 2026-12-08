@@ -43,6 +43,8 @@ jobs:
       # 统一入口 ap：动作表、计划名解析、退出码、--json 形状。
       # 它自己不干活（全部委托），所以这里只钉「转发有没有转歪」——
       # 尤其是退出码：脚本里 `ap run ... || exit` 完全依赖它原样透传。
+      - name: tls (certs, pins, nodes.json)
+        run: node core/test/tls.mjs
       - name: cli entry (ap)
         run: node bin/test/cli.mjs
 

@@ -30,6 +30,8 @@
       "owner": "orchestrator/orchestrator.mjs",
       "code": [
         "bin/ap.mjs",
+        "core/tls.mjs",
+        "core/nodes.mjs",
         "bin/start.mjs",
         "sdk/index.mjs",
         "sdk/mcp.mjs",
@@ -56,7 +58,8 @@
         "对外提供 Web 控制台（只读台账 + 复用 core/sse.mjs 推事件 + 经 gateway 读节点）",
         "决定任务由哪个助手跑（按 agents.json 的规则表确定性选择）",
         "一条命令起控制台并等它真的能答（不代替控制台跑计划）",
-        "对外提供 SDK 与 MCP 工具（只做客户端：读走 /api/*，写只写 L0 的 plan 文件）"
+        "对外提供 SDK 与 MCP 工具（只做客户端：读走 /api/*，写只写 L0 的 plan 文件）",
+        "解析节点地址 / 令牌 / 证书（只经 core/nodes.mjs，一处）"
       ],
       "must_not": [
         "启动 runtime 进程（必须经 core/acp.mjs 或由节点执行）",
@@ -67,7 +70,8 @@
         "自拼 SSE 帧（只能在 core/sse.mjs 里）",
         "自己执行用户命令（控制台的「运行」只能 spawn 编排器）",
         "用 LLM 决定 agent（判定必须可重放，否则两次派发落在不同助手上）",
-        "在 SDK 里重算关键路径 / 并行度（统计只有 observe.mjs 一处，别处再算一遍必然漂移）"
+        "在 SDK 里重算关键路径 / 并行度（统计只有 observe.mjs 一处，别处再算一遍必然漂移）",
+        "自己拼内网地址或令牌（一律经 core/nodes.mjs 解析）"
       ],
       "why": "控制面一旦直接摸执行细节，就再也无法在 Mac 缺失时降级。"
     },
@@ -114,7 +118,8 @@
         "发事件",
         "登记产物",
         "对外提供事件流 GET /events（回放 + 实时订阅，since 作游标）",
-        "接收控制面推送的部署包（只进 UPLOAD_ROOTS 白名单内的路径）"
+        "接收控制面推送的部署包（只进 UPLOAD_ROOTS 白名单内的路径）",
+        "选择是否用 TLS 提供三个监听口（证书由 core/tls.mjs 一处加载）"
       ],
       "must_not": [
         "决定任务该不该给它（路由是 L1 的事）",
@@ -122,7 +127,8 @@
         "自己判验收谓词（谓词判定属控制面，节点只如实上报原文）",
         "修改别的节点的台账",
         "主动向控制面推送（当前是拉模型）",
-        "把上传落到白名单以外的任意路径"
+        "把上传落到白名单以外的任意路径",
+        "声明了 DSH_TLS_REQUIRE 却以明文启动（必须立刻失败）"
       ],
       "why": "节点本分是「把给我的活干完并如实上报」。它一旦参与路由，横向扩节点就会打架。"
     },
@@ -380,6 +386,27 @@
       "claim": "终端列宽只有 core/text.mjs 一处实现（dw/pad）；两边各写一份，同一张表在 ap 与启动器里就会差一列",
       "path": "{bin/ap.mjs,bin/start.mjs}",
       "pattern": "function (dw|pad|width)\\(",
+      "must": "absent"
+    },
+    {
+      "id": "R30",
+      "claim": "节点地址与令牌只有一处来源（core/nodes.mjs：环境变量 > nodes.json > 本机默认）。源码里写死内网地址，换一台机器就全错，而且会把「谁的局域网」当成产品默认值",
+      "path": "{core,orchestrator,bin,deploy,nodes,sdk}",
+      "pattern": "192\\.168\\.[0-9]+\\.[0-9]+|gw-[0-9a-f]{8}",
+      "must": "absent"
+    },
+    {
+      "id": "R31",
+      "claim": "TLS 只在 core/http.mjs 与 core/tls.mjs 两处实现：别处自己 createServer 或自己拼 https 选项，就会出现「API 加密了、事件流还在明文」这种半瘫状态",
+      "path": "{core/sse.mjs,core/gateway-client.mjs,core/nodes.mjs,nodes,bin,orchestrator,sdk,deploy}",
+      "pattern": "https\\.createServer\\(|rejectUnauthorized\\s*:",
+      "must": "absent"
+    },
+    {
+      "id": "R32",
+      "claim": "三个监听口共用一份 TLS 参数：各自读一遍环境变量，迟早出现 8800 是 https、8767 还是明文（证书路径只由 core/tls.mjs 读）",
+      "path": "nodes/mac/agent.mjs",
+      "pattern": "process\\.env\\.DSH_TLS_(CERT|KEY)",
       "must": "absent"
     }
   ]

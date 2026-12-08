@@ -198,13 +198,13 @@ Fields are closed-validated by `protocol/schemas/plan.schema.json`; a wrong fiel
 ## Verification Baseline
 
 ```bash
-node protocol/check-boundaries.mjs   # 104 assertions
+node protocol/check-boundaries.mjs   # 261 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS (really runs one cross-machine task)
 ```
 
-Twenty-five regression suites in total (`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …); after changing the protocol / control plane / node they must all be green. CI runs twenty-four of them; `selfcheck` and `deploy/check.mjs` are run manually, and the latter needs a real Mac node.
+Twenty-six regression suites in total (`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …); after changing the protocol / control plane / node they must all be green. CI runs twenty-five of them; `selfcheck` and `deploy/check.mjs` are run manually, and the latter needs a real Mac node.
 
 ## Language
 
@@ -212,11 +212,28 @@ Both the CLI and the console are bilingual: `ap --lang en …` or `AP_LANG=en` (
 
 The docs have Chinese versions: [`README.md`](./README.md), [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`docs/CLI.md`](./docs/CLI.md), [`docs/SDK.md`](./docs/SDK.md).
 
+## Transport and the Node Manifest
+
+Where a node lives, where its token comes from, and whether the wire is encrypted — each has exactly one home, so changing it means changing one thing.
+
+| | Single source | Notes |
+|---|---|---|
+| Address · token · allowlist | `nodes.json` (default `$DSH_AGENT_HOME/nodes.json`) | Precedence: env `GW_URL`/`GW_TOKEN` > manifest entry > built-in `127.0.0.1:8800`. Put only `token_env` in the file — never commit a token |
+| Certificates and TLS knobs | `core/tls.mjs` | One set shared by all three listeners (8800 / 8767 / 8765); `DSH_TLS_REQUIRE=1` without a certificate fails immediately instead of silently falling back to plaintext |
+| Where certificates come from | `deploy/certs.mjs` | Generates a local CA plus a leaf cert with openssl (SANs collected from this host automatically) and prints the snippets both sides need |
+
+```bash
+node deploy/certs.mjs          # writes to $DSH_AGENT_HOME/certs
+node deploy/certs.mjs --check  # read back subject / SAN / validity / sha256
+ap nodes                       # which node you actually talk to, where its token comes from, which CA is trusted
+node deploy/check.mjs          # prints TLS on that line when the wire is encrypted
+```
+
+The allowlist contains only `127.0.0.1` and `::1` by default: the first cross-machine call gets a 403 `peer_not_allowed`. That is deliberate — add the peer to `allow` (or set `DSH_GATEWAY_ALLOW`) and it works. Over the tailnet, use the hostname rather than the IP so the certificate SAN matches.
+
 ## Known Limitations
 
 - Whether `suspect` should later be escalated to a failure, and whether a human needs to step in, is currently decided by a person looking at `observe`; there is no automatic policy.
-- The cable channel is plaintext HTTP, relying on a fixed IP allowlist rather than TLS; only the tailnet side has TLS.
-- The allowlist of the node API (8800) admits only `127.0.0.1` and `::1` by default; any other machine (cable or tailnet) must first be added to `DSH_GATEWAY_ALLOW`.
 - Codex / Claude Code are not yet integrated as a runtime; DSH itself currently takes on the equivalent responsibility.
 - There is no auto-start on boot on the Windows side (system policy refuses registration), relying on the orchestrator's startup TCP probe to self-heal and bring the LLM bridge up.
 

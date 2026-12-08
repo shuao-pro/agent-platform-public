@@ -16,10 +16,10 @@ orchestrator.mjs ──HTTP+Bearer──▶ :8800        nodes/mac/agent.mjs
    └── nodes/win/llm-bridge.mjs :8899           :8765 本机执行（tailscale serve 8443 转发）
                                                nodes/mac/llm-bridge.mjs :8899（LLM 出口）
 
-直连网线：Windows 192.168.1.1  ←→  Mac 192.168.1.2（2.5G，ICMP p50 0–1ms，exec p50 13ms）
+直连网线：Windows 192.168.1.2  ←→  Mac 192.168.1.3（2.5G，ICMP p50 0–1ms，exec p50 13ms）
 ```
 
-控制面默认走**直连网线**（`GW_URL=http://192.168.1.2:8800`）：毫秒级、不占 tailnet。
+控制面默认走**直连网线**（`GW_URL=http://192.168.1.3:8800`）：毫秒级、不占 tailnet。
 网线断了把 `GW_URL` 换成 tailnet 侧地址即可，其余不动。
 
 > 本文出现的 `192.168.1.1` / `192.168.1.2` 是示例地址，按你自己的网段替换。
@@ -48,8 +48,9 @@ DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # 放行控制面（示�
    `app/` 是安装包，`state/` 是数据——升级只换 `app/`，台账和日志不动。
 4. **全量 `node --check`** + 协议层自检（真的 import 一次 `semantic.mjs` 并 parse 一条 task）。
 5. 用 `sed` 渲染 `deploy/plists/local.dsh.{agent,llmbridge}.plist` 到 `~/Library/LaunchAgents/`，逐个 `plutil -lint`。
-6. `bootout` 掉旧的四个 Python 服务（`gateway` / `wirecmd` / `cmdserver`，如果存在）并删其 plist，然后 `bootstrap` 两个新服务。
-7. 四项健康检查（见下）+ 打印 `INSTALL_OK`。
+6. **传输加密**：默认 `DSH_TLS=1`，缺证书就调 `deploy/certs.mjs` 生成 CA + 叶子证书到 `$AGENT_HOME/certs`，把 `DSH_TLS_CERT` / `DSH_TLS_KEY` / `DSH_TLS_REQUIRE=1` 写进 plist（三个监听口共用这一份）。
+7. `bootout` 掉旧的四个 Python 服务（`gateway` / `wirecmd` / `cmdserver`，如果存在）并删其 plist，然后 `bootstrap` 两个新服务。
+8. 四项健康检查（装了 TLS 就带 `--cacert` 探 https）+ 打印 `INSTALL_OK`，最后打印一段可直接贴进控制面 `nodes.json` 的片段。
 
 可覆盖的环境变量：
 
@@ -57,11 +58,13 @@ DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # 放行控制面（示�
 | --- | --- | --- |
 | `REPO` | 脚本自身往上三级 | 仓库位置，自动推导 |
 | `DSH_AGENT_HOME` | `~/AgentPlatform` | 节点根目录（`app/`、`state/`、`logs/` 都在这下面） |
-| `DSH_GATEWAY_TOKEN` | 安装时随机生成并打印 | 8800 API 的 `X-DSH-Token` |
-| `DSH_BRIDGE_TOKEN` | 安装时随机生成并打印 | 8767 / 8765 执行口的 Bearer |
+| `DSH_GATEWAY_TOKEN` | 无（首次安装时随机生成） | 8800 API 的 `X-DSH-Token` |
+| `DSH_BRIDGE_TOKEN` | 无（首次安装时随机生成） | 8767 / 8765 执行口的 Bearer |
 | `DSH_NODE_ID` | `hostname -s` 小写 | 事件 id 前缀（`<node_id>#<seq>`） |
-| `DSH_GATEWAY_ALLOW` | `127.0.0.1,::1` | 8800 的 IP 白名单；跨机必须把控制面 IP 加进来 |
-| `DSH_WIRE_ALLOW` | `127.0.0.1,::1` | 8767 的 IP 白名单；同上 |
+| `DSH_GATEWAY_ALLOW` | `127.0.0.1,::1` | 8800 的 IP 白名单。跨机必须显式传，漏了会拿到 403 `peer_not_allowed` |
+| `DSH_WIRE_ALLOW` | 同 `DSH_GATEWAY_ALLOW` | 8767 的 IP 白名单 |
+| `DSH_TLS` | `1` | 设 `0` 显式退回明文 HTTP（会打警告）。默认在缺证书时调 `deploy/certs.mjs` 生成 |
+| `DSH_TLS_SAN` | 本机域名与地址 | 额外 SAN（逗号分隔）；走 tailnet 时把 tailnet 域名加进去 |
 | `DSH_LEASE_TTL_S` | 协议层 60 | 单次执行租约有效期；只在排障时调小 |
 | `DSH_HEARTBEAT_MS` | 协议层 10000 | 节点续租间隔 |
 | `DSH_SUSPECT_AFTER_MS` | 协议层 45000 | 节点侧 `/list_workers` 的 alive 阈值（须与控制面判据同值） |
@@ -70,9 +73,16 @@ DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # 放行控制面（示�
 | `ORCHESTRATOR_EVENTS` | `on` | 设 `off` 强制轮询（排障/A-B） |
 | `DSH_WORKTREE_HOME` | `<DSH_AGENT_HOME>/worktrees` | 隔离工作树的父目录。故意不在仓库内，否则每个任务目录都会出现在用户的 `git status` 里 |
 
-例：`DSH_GATEWAY_ALLOW=192.168.1.1 DSH_AGENT_HOME=$HOME/AgentPlatform ./deploy/mac/install.sh`
+两个令牌**没有默认值**：不传就现场用 `crypto.randomBytes(16)` 生成，写进 `$AGENT_HOME/tokens.env`（0600）并在结束时打印；重跑 `install.sh` 会沿用已装 plist 里的值，不会把你正在用的令牌换掉。
 
-> 白名单默认只放行本机。**跨机必须传 `DSH_GATEWAY_ALLOW=<控制面IP>`**（走 tailnet 就把 tailnet 地址也加进去，逗号分隔）。漏了会看到 `403 peer_not_allowed`。
+例（跨机部署，显式放行控制面）：
+
+```bash
+DSH_GATEWAY_ALLOW=192.168.1.2 DSH_AGENT_HOME=$HOME/AgentPlatform ./deploy/mac/install.sh
+```
+
+> 白名单默认只放行本机回环。这是有意的：默认配置不该替用户决定信任谁。
+> 忘了传就表现为控制面拿到 403 `peer_not_allowed`——把它当成配置缺一步，不是故障。
 
 > **必须在没有 sandbox 的 shell 里跑**：Terminal.app、SSH、launchd 托管进程都行。
 > 某些 IDE 内置终端（如 WorkBuddy）带 sandbox，`launchctl bootstrap` 会报
@@ -82,18 +92,35 @@ DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # 放行控制面（示�
 > 进程杀掉，命令结果必然丢失。确实只能远程跑时，用 detach 方式
 > （`spawn` 一个 `setsid` 子进程写日志，再轮询日志）。
 
-### 2. Windows：起控制面
+### 2. Windows：写节点清单，起控制面
+
+先让控制面知道 Mac 在哪、凭什么信它。`install.sh` 结束时会打印一段可直接粘贴的片段，写进 `$DSH_AGENT_HOME/nodes.json`（默认 `runtime/nodes.json`）：
+
+```json
+{
+  "version": 1,
+  "self": "mac-mini",
+  "nodes": {
+    "mac-mini": {
+      "url": "https://mac-mini.local:8800",
+      "wire": "https://mac-mini.local:8767",
+      "ca": "C:/Users/<you>/AgentPlatform/certs/ca.pem",
+      "token_env": "GW_TOKEN",
+      "allow": ["<this-pc-ip>"]
+    }
+  }
+}
+```
+
+`GW_TOKEN` 用节点打印的网关令牌。不写清单也能跑（默认 `http://127.0.0.1:8800`），但那意味着节点在本机——跨机的第一反应应该是「清单写了吗」，而不是「令牌又错了」。
 
 ```powershell
-# 指向 Mac 节点：地址是节点 IP，令牌是 install.sh 打印出来的那两个
-$env:GW_URL="http://192.168.1.2:8800"; $env:GW_TOKEN="<网关令牌>"
-$env:DSH_BRIDGE_TOKEN="<执行口令牌>"
-
-node nodes/win/llm-bridge.mjs                                   # 可选，orchestrator 会自动拉起
+$env:GW_TOKEN="<网关令牌>"      # 或者把它设成用户级环境变量，别写进文件
+node nodes/win/llm-bridge.mjs   # 可选，orchestrator 会自动拉起
 node orchestrator/orchestrator.mjs --plan orchestrator/plans/demo-pipeline.json
 ```
 
-不设 `GW_URL` 时默认 `http://127.0.0.1:8800`——只有节点和控制面在同一台机器上时才够用。
+先 `node bin/ap.mjs nodes` 看一眼：地址、令牌来源、CA 三行都对，再跑计划——错了会立刻表现为 `cert_untrusted` 或 403，而不是等任务超时。
 
 Node ≥ 24（`node:sqlite` 免 flag 可用），仓库任意路径（所有路径从脚本自身位置推导，见 `core/paths.mjs`）。
 LLM 出口 `nodes/win/llm-bridge.mjs` 监听 `127.0.0.1:8899`，从 `%USERPROFILE%\.dsh\.credentials.yaml`
@@ -108,11 +135,11 @@ Windows 不允许注册开机自启（HKCU Run / Startup 文件夹 / schtasks �
 node deploy/check.mjs
 ```
 
-七项串起来验：本机 LLM 桥 → 节点 `/health`（含 `workers>0`）→ 直连通道 `/ping` →
+逐项验：本机 LLM 桥 → 节点 `/health`（含 `workers>0` 与 `tls`）→ 直连通道 `/ping` →
 真提交一个 shell 任务并轮询到终态 → 协议边界断言 → 双实现 parity。任一失败 `exit 1`，可直接挂 CI。
+它还会单独报一行**传输是否加密**：`https` 打 PASS，明文打 INFO 并提示用 `deploy/certs.mjs`。
 
-地址覆盖：`GW_URL` / `GW_TOKEN` / `LOCAL_LLM_URL` / `WIRE_URL` / `DSH_BRIDGE_TOKEN`。
-没设 `GW_TOKEN` 时脚本直接报错退出（`exit 2`），不会拿着空令牌去撞 401。
+地址来源是 `nodes.json`（见 `ap nodes`）；`GW_URL` / `GW_TOKEN` / `WIRE_URL` / `DSH_BRIDGE_TOKEN` 只用于临时覆盖，`LOCAL_LLM_URL` 覆盖本机 LLM 桥。
 
 ## 更新（日常升级用 swap.sh，不要用 install.sh）
 
@@ -206,8 +233,9 @@ ap version
 
 两个坑：
 
-1. **这个包是给自己机器用的控制面**，不是通用库：仓库里没有任何默认令牌（装的时候现场生成），
-   但真要发到 npm 中央仓库，先想清楚「谁装它、它连哪台机器」。`npm pack` / `npm i -g <路径或 tgz>` 与 private 无关，团队内分发照常。
+1. **这是个控制面，不是通用库。** 仓库里没有任何默认令牌（令牌在安装时现场生成，或从 `nodes.json` 的
+   `token_env` 读），但发到公共 npm 之前仍要想清楚「谁装它、它连哪台机器」——它一装上就会去连一个节点。
+   `npm pack` / `npm i -g <路径或 tgz>` 与 `private` 无关，团队内分发照常。
 2. **全局安装后数据目录在 `node_modules` 里**：台账会跟着包一起被删。装完先设
    `DSH_AGENT_HOME`（例如 `~/.agent-platform`）；`ap doctor` 在检测到这种情况时会打 `!` 提醒。
 
@@ -269,12 +297,49 @@ rm -rf ~/AgentPlatform        # 连数据一起删
 
 ## 直连网线
 
-两端给固定地址即可：Windows 静态 `192.168.1.1/24`，Mac 侧由 DHCP 或静态拿 `192.168.1.2/24`。
+两端给固定地址即可：Windows 静态 `192.168.1.2/24`，Mac 侧由 DHCP 或静态拿 `192.168.1.3/24`。
 项目不依赖它做业务逻辑，只是把控制面到节点的路径压到一跳：实测 ICMP p50 0ms、TCP 握手 p50 2ms、
 `/exec` p50 13ms，比 Tailscale DERP 中转（800ms+）快两个数量级。
 
 **注意别让这条线抢默认路由**——若给它下发 router/DNS，Mac 的默认网关会指向没有出口的 88.1，
 Tailscale 直接掉线（实测过：curl 21s 超时、peer online=false）。
+
+## 传输加密（TLS）
+
+三个监听口都能走 HTTPS，一份证书三处共用。
+
+```bash
+node deploy/certs.mjs                      # CA + 叶子证书 → $DSH_AGENT_HOME/certs
+node deploy/certs.mjs --check              # 读回 subject / SAN / 有效期 / sha256
+node deploy/certs.mjs --san DNS:mac.tailnet.ts.net   # 追加 SAN
+```
+
+节点侧（`install.sh` 默认已经做了）：
+
+```bash
+export DSH_TLS_CERT=$HOME/AgentPlatform/certs/node.pem
+export DSH_TLS_KEY=$HOME/AgentPlatform/certs/node-key.pem
+export DSH_TLS_REQUIRE=1        # 没有证书就起不来，绝不静默退成明文
+```
+
+控制面侧把 CA 告诉客户端，三种写法任选：
+
+| 方式 | 写法 | 什么时候用 |
+| --- | --- | --- |
+| 信整张 CA | `GW_CA=certs/ca.pem` 或 `nodes.json` 的 `ca` | 节点会换证书、或一台控制面连多台节点 |
+| 只钉指纹 | `pin` / `GW_PIN`（sha256） | 不想分发 CA 文件，且能接受证书轮换时手动改一行 |
+| 双向 TLS | 服务端 `DSH_TLS_CLIENT_CA=<ca>`，客户端 `GW_CLIENT_CERT`/`GW_CLIENT_KEY` | 不只是「加密」，还要「只允许带证书的机器来」 |
+
+三个反直觉的地方，先说清楚：
+
+- **pin 不是「跳过证书校验」。** 只配 pin 不配 CA 时，连接会在信任阶段就失败（`cert_untrusted`），
+  根本走不到比指纹那一步。要么给 CA，要么显式 `GW_INSECURE=1`（仅排障）。
+- **证书 SAN 要写你实际用的那个名字。** 用 IP 连就必须有 IP SAN，用域名连就有 DNS SAN。
+  `deploy/certs.mjs` 默认收集了本机域名与所有非回环 IPv4，换网络后重跑一次即可。
+- **`DSH_TLS_REQUIRE=1` 而证书读不到 = 启动失败。** 这是刻意的：半开的 TLS 比明说没开更危险。
+
+排障：`ap nodes` 看控制面认为该信谁；`curl --cacert <ca> https://<host>:8800/health` 看节点自述的
+`tls` 段（`enabled` / `min_version` / `subject` / `san` / `sha256`）。
 
 ## Tailscale 服务（可选）
 
@@ -287,8 +352,8 @@ tailscale serve status
 
 ```powershell
 node deploy/check.mjs                                                            # 全链路
-curl.exe -s -H "X-DSH-Token: <token>" http://192.168.1.2:8800/health            # 仅节点
-curl.exe -s -H "X-DSH-Token: <token>" http://192.168.1.2:8800/protocol          # 协议层是否加载
+curl.exe -s -H "X-DSH-Token: <token>" http://192.168.1.3:8800/health            # 仅节点
+curl.exe -s -H "X-DSH-Token: <token>" http://192.168.1.3:8800/protocol          # 协议层是否加载
 node orchestrator/cli.mjs health                                                 # 同上，走客户端
 ```
 
@@ -325,7 +390,7 @@ node deploy/check.mjs                   # 8/8 PASS
 | `install.sh` 跑到一半连接断掉 | 脚本重启了承载命令的服务 | 用 detach 方式运行，或直接在 Mac 本机执行 |
 | 任务 60s 后 `acp timeout: initialize` | DSH 入口被解析成相对路径（最小环境下 `APPDATA` 为 null） | 已在 `core/acp.mjs#resolveDshEntry()` 加候选探测与 `exit` 早退检测；换机时确认 `DSH_ENTRY` |
 | 控制面日志里 `events: 0 received` | 事件流没连上（403 白名单 / 端口不通），自动退化为轮询 | 只影响速度不影响正确性；要恢复事件流就把控制面出口 IP 加进节点的 `DSH_GATEWAY_ALLOW` |
-| `GET /events` 返回 `403 peer_not_allowed` | 节点 API 的 IP 白名单不含来源地址（默认只放行 127.0.0.1） | 把来源 IP 加进 plist 的 `DSH_GATEWAY_ALLOW` 后重启 `local.dsh.agent` |
+| `GET /events` 返回 `403 peer_not_allowed` | 节点 API 的 IP 白名单不含来源地址（默认只有网线 192.168.1.2 与 127.0.0.1） | 把来源 IP 加进 plist 的 `DSH_GATEWAY_ALLOW` 后重启 `local.dsh.agent` |
 | 任务一直停在 `verifying` | 控制面没回写判定（进程被杀、网络断），或手工提交时没调 `/resolve_verification` | 节点**不会**自己重跑它（重跑会重复副作用）；重启控制面会重新 adopt 该 task_id 并补判定，或手工 `POST /resolve_verification {task_id, verdict:"failed", reason}` |
 | 提交任务 422 `protocol_violation` | 请求体不符合 `protocol/schemas` | 按返回的 `path + message` 改字段名 |
 | 提交任务 400 `prompt_required` | 客户端没发 `Content-Length`，body 走 chunked 被节点忽略 | 显式设 `Content-Length`（`core/http.mjs` 的 `fetchJson` 已处理） |

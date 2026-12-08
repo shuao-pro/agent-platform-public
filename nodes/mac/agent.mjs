@@ -25,6 +25,8 @@ import { loadProtocol } from '../../core/protocol.mjs';
 import { profileExists, profilesRoot } from '../../core/acp.mjs';
 import { resolvePatch } from '../../core/agents.mjs';
 import { sseStream } from '../../core/sse.mjs';
+import { describeServerTls, serverTls } from '../../core/tls.mjs';
+import { selfNode } from '../../core/nodes.mjs';
 import { CANCELLED, COMPLETED, FAILED, QUEUED, RUNNING, VERIFYING, Store, TERMINAL, now } from './store.mjs';
 import { snapshotArtifacts } from './artifacts.mjs';
 // worktree 的建/删/列只走 core/worktree.mjs：节点和控制面各自拼 git 命令，
@@ -40,14 +42,39 @@ const NODE_NAME = str('DSH_NODE_NAME', os.hostname());
 const TOKEN = str('DSH_GATEWAY_TOKEN', str('DSH_AGENT_TOKEN', ''));
 // 执行通道用独立令牌（v1 的 wirecmd/cmdserver 语义）；未配置时回落到网关令牌。
 const BRIDGE_TOKEN = str('DSH_BRIDGE_TOKEN', TOKEN);
-// 默认只放行本机：跨机要显式把对端地址加进来（install.sh 的 DSH_GATEWAY_ALLOW）。
-// 一个「猜得到默认值」的白名单，等于没有白名单。
-const ALLOW = new Set(csv('DSH_GATEWAY_ALLOW', ['127.0.0.1', '::1']));
-const BIND = str('DSH_GATEWAY_BIND', str('DSH_AGENT_BIND', '0.0.0.0'));
-const PORT = int('DSH_GATEWAY_PORT', int('DSH_AGENT_PORT', 8800));
+/**
+ * 这台机器在 nodes.json 里的那一格（可选）。没有清单就全用环境变量，
+ * 老部署一行都不用改；有清单时 bind/port/allow/证书都可以写在文件里，
+ * 控制面和执行节点读同一份，不用两边各改一遍。
+ */
+let SELF = null;
+try {
+  SELF = selfNode();
+} catch (e) {
+  // 清单坏了要当场死：按默认值起一个「半配置」的节点，比不起来更难查。
+  log.error('nodes.json 有问题', { detail: e.message });
+  throw e;
+}
+const SELF_ENTRY = SELF ? SELF.entry : {};
+const selfPath = (p) => (p ? (path.isAbsolute(p) ? p : path.resolve(SELF.dir, p)) : undefined);
+
+/**
+ * 白名单默认只放行本机。以前默认里钉着某个内网地址，等于「出厂就信任某个
+ * 局域网地址」—— 换网段之后那台机器不存在，真控制面反而被 403。
+ * 跨机必须显式放行，启动日志会把对方 IP 该填什么打出来。
+ */
+const ALLOW = new Set(csv('DSH_GATEWAY_ALLOW', SELF_ENTRY.allow || ['127.0.0.1', '::1']));
+const BIND = str('DSH_GATEWAY_BIND', str('DSH_AGENT_BIND', SELF_ENTRY.bind || '0.0.0.0'));
+const PORT = int('DSH_GATEWAY_PORT', int('DSH_AGENT_PORT', SELF_ENTRY.port || 8800));
 const WIRE_PORT = int('DSH_WIRE_PORT', 8767);
-const WIRE_ALLOW = new Set(csv('DSH_WIRE_ALLOW', ['127.0.0.1', '::1']));
+const WIRE_ALLOW = new Set(csv('DSH_WIRE_ALLOW', SELF_ENTRY.allow || ['127.0.0.1', '::1']));
 const CMD_PORT = int('DSH_CMD_PORT', 8765);
+/**
+ * 传输层加密。证书来自 DSH_TLS_CERT/DSH_TLS_KEY，或在 nodes.json 的
+ * 本机条目里写 cert/key（相对路径按清单所在目录解释）。
+ * 配了 DSH_TLS_REQUIRE=1 却没证书，serverTls 会直接抛 —— 不允许静默降级成明文。
+ */
+const TLS = serverTls({ cert: selfPath(SELF_ENTRY.cert), key: selfPath(SELF_ENTRY.key) });
 const WORKERS = int('DSH_WORKERS', 2);
 const DEFAULT_TIMEOUT = int('DSH_TIMEOUT', 1800);
 // 部署上传（POST /upload）的大小上限与允许落盘的根目录。
@@ -343,6 +370,8 @@ async function apiHandler(ctx) {
       worker_id: WORKER_ID,
       leases: store.runningTasks().length,
       lease: { ttl_s: LEASE_TTL_S, heartbeat_ms: HEARTBEAT_MS, suspect_after_ms: SUSPECT_AFTER_MS },
+      // 控制面据此判断「这条链路是不是加密的」，不必去猜 URL 的 scheme。
+      tls: describeServerTls(TLS),
     });
     return;
   }
@@ -808,12 +837,22 @@ async function main() {
   for (let i = 0; i < WORKERS; i += 1) workerLoop(i);
   for (const taskId of rec.requeued) enqueue(taskId);
 
-  const api = await serve({ host: BIND, port: PORT, name: 'agent-api', log }, (ctx) => apiHandler(ctx));
-  log.info('listening', { port: api.port, role: 'api', bind: BIND, node_id: NODE_ID });
+  const api = await serve({ host: BIND, port: PORT, name: 'agent-api', log, tls: TLS }, (ctx) => apiHandler(ctx));
+  log.info('listening', { port: api.port, role: 'api', bind: BIND, node_id: NODE_ID, tls: api.protocol });
+  /**
+   * 明文 + 广播地址 = 同网段任何人拿到令牌就能提交任意 shell。
+   * 这不是默认行为的错（局域网里 TLS 要自己签证书），但必须在启动时说出来，
+   * 而不是等出事以后从文档里翻。
+   */
+  if (!TLS.enabled && BIND !== '127.0.0.1' && BIND !== '::1') {
+    log.warn('plaintext transport', { hint: 'run deploy/certs.mjs, then set DSH_TLS_CERT/DSH_TLS_KEY/DSH_TLS_REQUIRE=1' });
+  }
+  if (!ALLOW.has('127.0.0.1')) log.warn('allowlist without loopback', { allow: Array.from(ALLOW) });
+  log.info('allowlist', { allow: Array.from(ALLOW).join(','), hint: 'DSH_GATEWAY_ALLOW 或 nodes.json 的 allow 字段' });
   const servers = [api];
 
   if (WIRE_PORT > 0) {
-    const wire = await serve({ host: '0.0.0.0', port: WIRE_PORT, name: 'agent-exec', log }, (ctx) => execHandler(ctx, WIRE_ALLOW));
+    const wire = await serve({ host: '0.0.0.0', port: WIRE_PORT, name: 'agent-exec', log, tls: TLS }, (ctx) => execHandler(ctx, WIRE_ALLOW));
     servers.push(wire);
     log.info('listening', { port: wire.port, role: 'exec', bind: '0.0.0.0' });
   }

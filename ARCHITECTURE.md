@@ -221,6 +221,24 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 2. **不抛异常，返回 `stage`。** `'read' | 'schema' | 'graph' | 'ok'`。调用方各按自己的语言退出：CLI exit 2、HTTP 4xx、控制台标红。共用一个 `throw` 会让「文件不存在」和「计划有环」变成同一种错误。
 3. **机检两层。** R28/R29 挡「又写了一份」；`core/test/plan.mjs`（17 条断言）挡「唯一那份写错了」——包括顺序反了的反证，以及「裸 `parse` 函数与 `{parse}` 对象必须判出同一结论」。第二条是重构时踩出来的：传错形态不报错，它静默降级成结构性检查，「协议 strict 校验」就成了一句空话。
 
+## 1.70 传输与节点清单归谁
+
+三件事各只有一个落点，谁都不许在别处再写一遍：
+
+| 谁 | 只做什么 | 不许做什么 |
+|------|---------|-----------|
+| `core/nodes.mjs` | 解析 `nodes.json`（默认 `$DSH_AGENT_HOME/nodes.json`，可用 `DSH_NODES_FILE` 换），给出「连哪台、用哪枚令牌、信哪张 CA、放行谁」；环境变量永远盖得住文件 | 不做连接，不重试，不判断节点死活 |
+| `core/tls.mjs` | 读证书与开关，产出服务端/客户端的选项；`describeServerTls` 供 `/health` 自述；`checkPin` 校验指纹 | 不建连接，不管业务 |
+| `deploy/certs.mjs` | 用 openssl 生成 CA + 叶子证书，收集 SAN，打印两端片段 | 不替你改配置，不读令牌 |
+
+三条硬约定：
+
+1. **声明了要加密就必须加密。** `DSH_TLS_REQUIRE=1` 而没有证书时抛 `tls_required`（进程起不来），绝不静默退成明文——否则「看起来开了 TLS」比明说没开更危险。
+2. **三个监听口共用一份参数。** `nodes/mac/agent.mjs` 启动时算一次 `serverTls()`，8800 / 8767 / 8765 全用它。各自读一遍环境变量，迟早出现「API 是 https、事件流还是明文」这种半瘫状态（R32 就是挡这个）。
+3. **地址不写死在代码里。** 默认值只有本机回环；跨机要显式配。R30 把「源码里出现 `192.168.x.x` 或形如 `gw-xxxxxxxx` 的令牌」判成违规，因为写死一个内网地址等于把某个人的局域网当成产品默认值。
+
+指纹校验有个容易踩的坑：`checkPin` 只在 `socket.authorized !== false` 时执行。只配 pin 不配 CA 的请求会先因证书不受信而失败，此时若还去比指纹，就会把「不信这张证书」误报成「证书缺失」。
+
 ## 1.5 `core/` 是什么层
 
 `core/` 不是第七层，它是**跨层复用的实现底座**：任何一层都可以 import，但它自己不承载业务判断。
@@ -237,6 +255,8 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 | `core/gateway-client.mjs` | L1 | 节点 API 客户端（唯一调用方必须是控制面） |
 | `core/acp.mjs` · `core/llm-bridge.mjs` | L4 | ACP 驱动与 Anthropic 桥，**两端跑的是同一份文件** |
 | `core/worktree.mjs` | L4 | 建/删独立工作树；`git worktree` 只在这里出现 |
+| `core/nodes.mjs` | L1 + L3 | 节点清单（`nodes.json`）的唯一解析点：地址、令牌、放行、证书路径；优先级「环境变量 > 清单 > 本机默认」。别处不得自己拼地址或令牌 |
+| `core/tls.mjs` | 全部 | TLS 参数的唯一来源：服务端选项、客户端 CA/证书、指纹规整与校验。别处不得自己 `https.createServer` 或自己拼 `rejectUnauthorized` |
 
 这条规则解决的是 v1 的真实问题：同一段 ACP 驱动曾在 Windows 的 `localruntime.mjs` 和 Mac 的
 `gateway.py#AcpRuntime` 里各写一遍，改一处忘一处就是两端行为漂移。现在只有 `core/acp.mjs` 一份。
@@ -302,7 +322,7 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 
 ## 6. 边界如何被验证
 
-`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 28 条规则编译成 104 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`），失败即非零退出。
+`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 31 条规则编译成 261 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`），失败即非零退出。
 
 | 规则 | 断言内容 |
 |------|---------|
@@ -331,6 +351,9 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 | R27 | MCP 适配器只往 stdout 写帧：`sdk/mcp.mjs` 内不得出现 `console.log(` |
 | R28 | 计划装载只有一个判断点：五个调用点不得自己调 `validatePlan(` / `checkGraph(`（顺序与层次漏一层，坏计划就会看起来可执行） |
 | R29 | 终端列宽只有一个实现：`bin/ap.mjs` 与 `bin/start.mjs` 不得自己定义 `dw` / `pad` / `width` |
+| R30 | 节点地址与令牌只有一处来源：各层不得出现 `192.168.x.x` 或形如 `gw-xxxxxxxx` 的硬编码令牌（注释里的举例也会被拦——规则不做豁免，免得「只是注释」变成后门） |
+| R31 | TLS 只在 `core/http.mjs` / `core/tls.mjs` 实现：别处不得 `https.createServer(` 或自己拼 `rejectUnauthorized:` |
+| R32 | 三个监听口共用一份 TLS 参数：`nodes/mac/agent.mjs` 不得自己读 `DSH_TLS_CERT` / `DSH_TLS_KEY` |
 
 R4 曾经写成 absent（「不得内联四分类名单」），结果语义层自己也被判违规——**规则也要检查自洽性**，已改为 present。
 
@@ -349,5 +372,5 @@ R4 曾经写成 absent（「不得内联四分类名单」），结果语义层�
 - **重跑不继承上次的执行参数**：同名 `task_id` 在不同计划间会复用（两个计划都有 `verify` 很正常），节点按「本次请求的值」重置 `cwd` 等字段，绝不沿用上一次那一行。这条曾经造成「文件明明在，`test -f` 却稳定 exit=1」。
 - **`run` 默认是恢复不是重来**：台账 `runtime/state/<plan_id>.json` 已终态的任务不会重新执行（断线恢复靠它），要重来请删台账或换 `--state` 目录。
 - **`suspect` 只判定不处置**：没有「失联超过 N 分钟就判失败」的策略，也没有自动取消；目前由人看 `observe` 决定。这是有意的——自动判死在副作用未知时比等更危险。
-- **HTTPS 只在 tailnet 侧**：网线 8767/8800 是明文 HTTP，靠固定 IP 白名单而非 TLS；白名单默认只放行本机，跨机要显式加对端地址。
+- **TLS 是可选但一旦声明就强制**：三个监听口都能起 HTTPS（`deploy/certs.mjs` 生成本地 CA），`DSH_TLS_REQUIRE=1` 时缺证书直接失败。默认仍是明文 HTTP + 只放行本机回环——因为默认配置不该替用户决定信任谁。
 - **Planner 是主动不做的**：按用户对调度层的重新定位（多任务进度、产物传输、日志分析），自动拆解与重规划不在本层范围。

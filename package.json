@@ -28,7 +28,7 @@
     "test:boundaries": "node protocol/check-boundaries.mjs",
     "test:protocol": "node protocol/test/parity.mjs",
     "check": "node deploy/check.mjs",
-    "test:all": "node protocol/check-boundaries.mjs && node core/test/plan.mjs && node bin/test/cli.mjs && node bin/test/start.mjs && node sdk/test/sdk.mjs && node sdk/test/mcp.mjs && node core/test/i18n.mjs && node core/test/agents.mjs && node protocol/test/parity.mjs && node protocol/test/python_cli.mjs && node core/test/sse.mjs && node nodes/mac/test/events.mjs && node orchestrator/test/events-connect.mjs && node orchestrator/test/verifying.mjs && node orchestrator/test/agents-e2e.mjs && node nodes/mac/test/lease.mjs && node orchestrator/test/lease.mjs && node orchestrator/test/lease-e2e.mjs && node core/test/worktree.mjs && node orchestrator/test/worktree-e2e.mjs && node orchestrator/validate-plans.mjs && node nodes/mac/test/upload.mjs && node nodes/mac/test/rerun.mjs && node orchestrator/console/test/console.mjs && node orchestrator/selfcheck.mjs",
+    "test:all": "node protocol/check-boundaries.mjs && node core/test/plan.mjs && node core/test/tls.mjs && node bin/test/cli.mjs && node bin/test/start.mjs && node sdk/test/sdk.mjs && node sdk/test/mcp.mjs && node core/test/i18n.mjs && node core/test/agents.mjs && node protocol/test/parity.mjs && node protocol/test/python_cli.mjs && node core/test/sse.mjs && node nodes/mac/test/events.mjs && node orchestrator/test/events-connect.mjs && node orchestrator/test/verifying.mjs && node orchestrator/test/agents-e2e.mjs && node nodes/mac/test/lease.mjs && node orchestrator/test/lease.mjs && node orchestrator/test/lease-e2e.mjs && node core/test/worktree.mjs && node orchestrator/test/worktree-e2e.mjs && node orchestrator/validate-plans.mjs && node nodes/mac/test/upload.mjs && node nodes/mac/test/rerun.mjs && node orchestrator/console/test/console.mjs && node orchestrator/selfcheck.mjs",
     "validate-plans": "node orchestrator/validate-plans.mjs",
     "test:verifying": "node orchestrator/test/verifying.mjs",
     "test:sse": "node core/test/sse.mjs && node orchestrator/test/events-connect.mjs && node nodes/mac/test/events.mjs",
@@ -48,7 +48,8 @@
     "test:start": "node bin/test/start.mjs",
     "mcp": "node sdk/mcp.mjs",
     "test:sdk": "node sdk/test/sdk.mjs && node sdk/test/mcp.mjs",
-    "test:plan": "node core/test/plan.mjs"
+    "test:plan": "node core/test/plan.mjs",
+    "test:tls": "node core/test/tls.mjs"
   },
   "license": "MIT",
   "files": [

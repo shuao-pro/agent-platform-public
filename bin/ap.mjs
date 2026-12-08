@@ -313,6 +313,42 @@ function portFree(port, host) {
   });
 }
 
+/**
+ * ap nodes —— 节点清单的只读视图。
+ * 为什么要单列一个命令：体检一次要跑二十来秒，而「我到底连的是哪台、
+ * 令牌是文件里带的还是环境变量带的」通常是排障第一步，得能一问就答。
+ */
+async function cmdNodes(argv) {
+  const args = parseArgs(argv, { flags: ['--json'] });
+  const { controlNode, nodesPath } = await import('../core/nodes.mjs');
+  let conf;
+  try {
+    conf = controlNode();
+  } catch (err) {
+    console.log('ap: ' + String((err && err.message) || err));
+    return 1;
+  }
+  // parseArgs 把 --json 存成键 'json'（不含短横线），写成 has('--json') 永远为假 ——
+  // 于是 ap nodes --json 会静默打印人读版。
+  if (args.has('json')) {
+    const safe = Object.assign({}, conf, { token: conf.token ? '***' : '', ca: conf.ca ? '<set>' : '' });
+    console.log(JSON.stringify(safe, null, 2));
+    return 0;
+  }
+  const row = (k, v) => console.log('  ' + pad(k, 12) + v);
+  console.log(t('清单 ', 'registry ') + nodesPath() + (conf.exists ? '' : t('（不存在，用默认值）', ' (absent, using defaults)')));
+  row(t('节点', 'node'), conf.name || t('（未指定）', '(unset)'));
+  row(t('地址', 'url'), conf.url);
+  if (conf.wire) row(t('直连', 'wire'), conf.wire);
+  row(t('令牌', 'token'), conf.token ? t('已配置，来自 ', 'set, from ') + conf.tokenSource : t('没有', 'none'));
+  row('CA', conf.ca || t('（未配置）', '(unset)'));
+  row('pin', conf.pin || t('（未配置）', '(unset)'));
+  row(t('监听', 'bind'), conf.bind + ':' + conf.port);
+  row(t('放行', 'allow'), conf.allow.join(', '));
+  for (const w of conf.warnings) console.log('  ! ' + w);
+  return 0;
+}
+
 async function cmdDoctor(argv) {
   const a = parseArgs(argv);
   const rows = [];
@@ -383,11 +419,37 @@ async function cmdDoctor(argv) {
     add(t('助手', 'agents'), 'fail', String((err && err.message) || err));
   }
 
-  const gwUrl = process.env.GW_URL || 'http://127.0.0.1:8800';
+  /**
+   * 节点：地址、令牌来源、传输是否加密，三件事一起打。
+   * 以前只打 GW_URL，于是「令牌其实是文件里带的」「链路是明文」这两件事
+   * 都要等到跑挂了才发现。
+   */
+  let nodeConf = null;
+  try {
+    const { controlNode } = await import('../core/nodes.mjs');
+    nodeConf = controlNode();
+  } catch (err) {
+    add(t('节点配置', 'node config'), 'fail', String((err && err.message) || err));
+  }
+  const gwUrl = nodeConf ? nodeConf.url : process.env.GW_URL || 'http://127.0.0.1:8800';
+  if (nodeConf) {
+    const where = nodeConf.name ? 'nodes.json:' + nodeConf.name : nodeConf.exists ? 'nodes.json' : t('默认值', 'defaults');
+    add(
+      t('节点地址', 'node url'),
+      nodeConf.exists || nodeConf.url ? 'ok' : 'warn',
+      gwUrl + ' · ' + where + t(' · 令牌来自 ', ' · token from ') + nodeConf.tokenSource,
+    );
+    for (const w of nodeConf.warnings) add(t('节点配置', 'node config'), 'warn', w);
+  }
   try {
     const { clientFromEnv } = await import('../core/gateway-client.mjs');
     const h = await withTimeout(clientFromEnv().health(), 3000, t('节点健康检查', 'node health check'));
-    add(t('节点', 'node'), 'ok', gwUrl + ' · ' + (h.version ? 'v' + h.version + ' · ' : '') + (h.workers === undefined ? '?' : h.workers) + ' worker');
+    const tlsText = h.tls && h.tls.enabled ? t('https（', 'https (') + h.tls.alt + ')' : t('明文 http', 'plain http');
+    add(
+      t('节点', 'node'),
+      h.tls && h.tls.enabled ? 'ok' : 'warn',
+      gwUrl + ' · ' + (h.version ? 'v' + h.version + ' · ' : '') + (h.workers === undefined ? '?' : h.workers) + ' worker · ' + tlsText,
+    );
   } catch (err) {
     add(t('节点', 'node'), 'warn', gwUrl + t(' · 不可达（本地计划照常能跑，远程任务会等）', ' · unreachable (local plans still run; remote tasks will wait)'));
   }
@@ -567,7 +629,7 @@ function printHelp(topic) {
     '    AP_LANG          输出语言 zh|en（也可以 --lang）',
     '    AP_LANG          output language, zh|en (or pass --lang)'));
   console.log(t(
-    '    GW_URL/GW_TOKEN  执行节点地址与令牌（ap node* 与 ap doctor 用）',
+    '    GW_URL/GW_TOKEN  覆盖节点地址与令牌（默认读 nodes.json，见 ap nodes）',
     '    GW_URL/GW_TOKEN  execution node address and token (ap node*, ap doctor)'));
   console.log(t(
     '    CONSOLE_*        控制台监听与鉴权',
@@ -640,6 +702,7 @@ const ACTIONS = {
   status: (r) => runScript('orchestrator/orchestrator.mjs', ['status', needPlan(r[0], t('ap status <计划>', 'ap status <plan>')), ...r.slice(1)]),
   plans: (r) => cmdPlans(r),
   agents: (r) => cmdAgents(r),
+  nodes: (r) => cmdNodes(r),
   validate: async (r) => {
     const names = r.filter((x) => !x.startsWith('-'));
     if (!names.length) return runScript('orchestrator/validate-plans.mjs', r);

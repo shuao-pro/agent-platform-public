@@ -137,6 +137,26 @@ await ok('node 不带子命令时打印子命令表而不是报错', async () =>
   assert.match(r.stdout, /health submit wait/);
 });
 
+// ap nodes --json 曾经静默打印人读版：parseArgs 把开关存成键 'json'，
+// 而代码里写的是 args.flags.has('--json')，永远为假。脚本拿它当机器可读出口，
+// 假绿比报错更难发现，所以在这里钉死「必须能 JSON.parse」。
+await ok('nodes --json 输出可解析的 JSON（不是人读版）', async () => {
+  const r = ap(['nodes', '--json'], { env: { DSH_NODES_FILE: path.join(REPO, 'no-such-nodes.json') } });
+  assert.equal(r.code, 0, r.stderr);
+  const doc = JSON.parse(r.stdout);
+  assert.equal(typeof doc.url, 'string');
+  assert.equal(doc.exists, false);
+  assert.ok(Array.isArray(doc.allow));
+  assert.ok(!/清单 /.test(r.stdout), '不该混进人读表头');
+});
+
+await ok('nodes 文本版说清「清单不存在」与「令牌从哪来」', async () => {
+  const r = ap(['nodes'], { env: { DSH_NODES_FILE: path.join(REPO, 'no-such-nodes.json') } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /不存在/);
+  assert.match(r.stdout, /127\.0\.0\.1:8800/);
+});
+
 await ok('test 过滤不到用例时退出码 2，不会真去跑测试', async () => {
   const r = ap(['test', 'no-such-suite']);
   assert.equal(r.code, 2);

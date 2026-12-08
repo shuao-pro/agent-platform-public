@@ -6,7 +6,7 @@
  *   node deploy/push-mac.mjs --check     # 只让节点预检新代码，不切换
  *   node deploy/push-mac.mjs --no-swap   # 只把代码送到 ~/src/agent-platform
  *
- * 走的是节点的直连执行口（默认 http://127.0.0.1:8767；跨机时用 DSH_WIRE_URL 指到节点，比如网线 http://192.168.1.2:8767）。为什么不用 Taildrop：
+ * 走的是节点的直连执行口（默认看 nodes.json 的 wire，网线）。为什么不用 Taildrop：
  * 它偶尔返回 rc=0 但文件没落地；为什么不用切 base64 片段：一个 270KB 的包要传
  * 300 多次 /exec，中途失败就是半包。所以节点提供了 POST /upload（单次流式落盘）。
  *
@@ -15,15 +15,31 @@
  */
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
+import { controlNode, tlsOf } from '../core/nodes.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
-const WIRE = process.env.DSH_WIRE_URL || 'http://127.0.0.1:8767';
+/**
+ * 地址与令牌只从 core/nodes.mjs 取（环境变量 > nodes.json > 本机默认）。
+ * 直连口的令牌不再有写死的默认值：拿不到就明确报错，而不是发一枚
+ * 只在这台机器上碰巧有效的字符串去撞 401。
+ */
+const CONF = controlNode();
+const WIRE = process.env.DSH_WIRE_URL || CONF.wire || (() => {
+  try {
+    const u = new URL(CONF.url);
+    u.port = '8767';
+    return u.origin;
+  } catch {
+    return 'http://127.0.0.1:8767';
+  }
+})();
 const WIRE_TOKEN = process.env.DSH_WIRE_TOKEN || '';
-const GW_TOKEN = process.env.DSH_GATEWAY_TOKEN || '';
+const GW_TOKEN = process.env.DSH_GATEWAY_TOKEN || CONF.token;
 const MAC_REPO = process.env.DSH_MAC_REPO || '~/src/agent-platform';
 const SWAP_LOG = '/tmp/dsh-swap.log';
 const args = new Set(process.argv.slice(2));
@@ -45,11 +61,17 @@ const log = (msg) => console.log('[' + ts() + '] ' + msg);
 
 function request(url, { method = 'GET', body = null, headers = {}, timeoutMs = 120000 } = {}) {
   const u = new URL(url);
+  const secure = u.protocol === 'https:';
+  const mod = secure ? https : http;
+  // 证书与 pin 跟网关共用一份配置：直连口和 API 口在同一台机器上，
+  // 信任策略不该因为「走的是哪个端口」而不同。
+  const tlsOpts = secure ? tlsOf(CONF) : {};
   return new Promise((resolve, reject) => {
-    const req = http.request(
+    const req = mod.request(
       {
+        ...tlsOpts,
         host: u.hostname,
-        port: u.port || 80,
+        port: u.port || (secure ? 443 : 80),
         path: u.pathname + u.search,
         method,
         headers: Object.assign(
@@ -147,7 +169,7 @@ function pack() {
 async function main() {
   const t0 = Date.now();
   const ping = await waitWireUp(5000);
-  if (ping < 0) throw new Error('连不上执行口 ' + WIRE + '（DSH_WIRE_URL 对吗？网线通吗？节点在跑吗？）');
+  if (ping < 0) throw new Error('连不上执行口 ' + WIRE + '（网线通吗？地址见 ap nodes；节点在跑吗？）');
   log('执行口可达 ' + WIRE);
 
   const { file, size } = pack();
@@ -220,7 +242,13 @@ async function main() {
 
   const lastSwap = text.slice(Math.max(0, text.lastIndexOf('SWAP_OK')));
 
-  const health = await request('http://' + new URL(WIRE).hostname + ':8800/health', { timeoutMs: 8000 }).catch(
+  const healthUrl = (() => {
+    // 健康检查打 API 口（8800），协议跟直连口一致：上了 https 就别再回落到明文。
+    const u = new URL(WIRE);
+    u.port = String(CONF.port || 8800);
+    return u.origin + '/health';
+  })();
+  const health = await request(healthUrl, { timeoutMs: 8000 }).catch(
     () => null,
   );
   const h = health && health.json;

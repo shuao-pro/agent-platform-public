@@ -53,6 +53,7 @@ ap help                       # 之后任意目录都能用
 | `ap console` | 起 Web 控制台 | `node orchestrator/console/server.mjs` |
 | `ap node <子命令>` | 节点客户端（提交/等待/日志/产物/验收…） | `node orchestrator/cli.mjs …` |
 | `ap agents [--plan <计划>]` | 助手声明表与规则；带 `--plan` 看每个任务派给谁 | 无（读 `agents.json`，选择逻辑在 `core/agents.mjs`） |
+| `ap nodes` | 看现在连的是哪台节点、令牌/CA 从哪来、放行了谁 | `--json` |
 | `ap doctor` | 体检：node、目录、计划、台账、节点、端口 | 无 |
 | `ap deploy check` | 端到端四层健康检查 | `node deploy/check.mjs` |
 | `ap deploy push` | 打包上传并热切换 Mac 节点 | `node deploy/push-mac.mjs` |
@@ -238,6 +239,67 @@ console: 换一个端口：ap console --port 8791，或先停掉占用者
 
 细节见 README 的「Web 控制台」一节。
 
+### ap nodes
+
+`ap node` 是「绕过编排器直连节点」，`ap nodes` 是「我到底连的是哪台、凭什么信它」——两件事，别混。
+
+```text
+$ ap nodes
+清单 D:\src\agent-platform\runtime\nodes.json（不存在，用默认值）
+  节点        （未指定）
+  地址        http://127.0.0.1:8800
+  令牌        没有
+  CA          （未配置）
+  pin         （未配置）
+  监听        0.0.0.0:8800
+  放行        127.0.0.1, ::1
+```
+
+配了清单之后（`$DSH_AGENT_HOME/nodes.json`）：
+
+```text
+$ ap nodes
+清单 D:\src\.tmp-nodes-demo\nodes.json
+  节点        mac-mini
+  地址        https://mac-mini.local:8800
+  直连        https://mac-mini.local:8767
+  令牌        没有
+  CA          D:\src\.tmp-nodes-demo\certs\ca.pem
+  pin         3f9a…c0503
+  监听        0.0.0.0:8800
+  放行        100.79.62.10, 192.168.3.229
+  ! 没有令牌（GW_TOKEN 或 nodes.json 的 token_env 都没给）
+```
+
+清单长这样（相对路径按清单所在目录解析，所以证书放它旁边就行）：
+
+```json
+{
+  "version": 1,
+  "self": "mac-mini",
+  "nodes": {
+    "mac-mini": {
+      "url": "https://mac-mini.local:8800",
+      "wire": "https://mac-mini.local:8767",
+      "ca": "certs/ca.pem",
+      "pin": "<sha256 hex>",
+      "token_env": "GW_TOKEN",
+      "bind": "0.0.0.0",
+      "port": 8800,
+      "allow": ["<control-plane-ip>"]
+    }
+  }
+}
+```
+
+优先级是「环境变量 > 清单条目 > 内建默认（`127.0.0.1:8800`，放行只有回环）」。三件容易踩的：
+
+- **文件里别写令牌**，写 `token_env` 指到环境变量名；直接写 `token` 也能用，但会多一条警告（文件可能被提交）。
+- **清单解析失败是错误，不是「没配置」**：写坏 JSON 会 `✗`，因为静默回落默认值会让你以为连的是 A 其实是 B。
+- **`https` 却没 CA 也没 pin** 会警告：那种情况请求会以 `cert_untrusted` 失败，不是静默接受。
+
+`--json` 给脚本用（令牌打 `***`、CA 打 `<set>`）。`ap doctor` 的「节点地址」行读的是同一份结论，所以两处永远一致。
+
 ### ap node
 
 ```bash
@@ -319,7 +381,7 @@ doctor: 全部通过
 ### ap test
 
 ```bash
-ap test                  # 跑 test:all 的全部 25 步，失败即停
+ap test                  # 跑 test:all 的全部 26 步，失败即停
 ap test console          # 只跑名字里含 console 的那一步（子串匹配）
 ap test lease
 ```
@@ -343,7 +405,15 @@ ap test lease
 | --- | --- |
 | `AP_NODE` | 真 node 的路径。在 Electron 宿主里（`process.execPath` 指向 Electron 本体）跑 `ap` 时必须设，否则拒绝执行——拿 Electron 去 spawn `.mjs` 会再拉起一只 Electron |
 | `AP_LANG` | 输出语言 `zh` / `en`，等价于每条命令加 `--lang en`。优先级：`--lang` > `AP_LANG` > `LC_ALL`/`LC_MESSAGES`/`LANG` > `zh` |
-| `GW_URL` / `GW_TOKEN` | 执行节点地址与令牌（`ap node*`、`ap doctor`、`ap pull` 用），默认 `http://127.0.0.1:8800`；跨机时设成节点地址，令牌用 `install.sh` 打印出来的那个 |
+| `GW_URL` / `GW_TOKEN` | 覆盖节点地址与令牌（默认读 `nodes.json`，见 `ap nodes`）；不设也没有清单时是 `http://127.0.0.1:8800` |
+| `DSH_NODES_FILE` | 换一份节点清单，默认 `$DSH_AGENT_HOME/nodes.json` |
+| `GW_CA` / `DSH_TLS_CA` | 信哪张 CA（服务端或自签 CA 的证书）；不设时用系统信任库 |
+| `GW_PIN` | 证书指纹（sha256，可带冒号/大写）。只配 pin 不配 CA 会先以 `cert_untrusted` 失败——pin 不是「跳过证书校验」的开关 |
+| `GW_INSECURE` | `1` 时客户端不校验证书。仅用于临时排障 |
+| `DSH_TLS_CERT` / `DSH_TLS_KEY` | 服务端证书与私钥（三个监听口共用，只有 `core/tls.mjs` 读） |
+| `DSH_TLS_REQUIRE` | `1` 时没有证书就启动失败，绝不静默退成明文 |
+| `DSH_TLS_CLIENT_CA` | 设了就开双向 TLS（要求客户端出示证书） |
+| `DSH_TLS_MIN_VERSION` | 最低 TLS 版本，默认 `TLSv1.2` |
 | `GW_TIMEOUT_MS` | 单次节点请求超时，默认 60000 |
 | `DSH_AGENT_HOME` | 改数据目录（台账/产物/工作树都在它下面），默认 `<repo>/runtime` |
 | `CONSOLE_HOST` / `CONSOLE_PORT` | 控制台监听地址与端口，默认 `127.0.0.1:8790` |

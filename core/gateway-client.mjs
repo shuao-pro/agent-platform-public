@@ -11,12 +11,19 @@
 import { fetchJson } from './http.mjs';
 import { openEventStream } from './sse.mjs';
 import { str, int } from './config.mjs';
+import { controlNode, tlsOf } from './nodes.mjs';
 
 export class GatewayClient {
-  constructor({ url, token, timeoutMs = 60000 } = {}) {
+  /**
+   * tls/pin 是可选的传输层参数：给 https 节点用（证书从哪来、要不要校验指纹）。
+   * 它们跟着客户端走而不是跟着每次 call 走 —— 一次连接里证书只有一个。
+   */
+  constructor({ url, token, timeoutMs = 60000, tls = null, pin = '' } = {}) {
     this.url = (url || 'http://127.0.0.1:8800').replace(/\/+$/, '');
     this.token = token || '';
     this.timeoutMs = timeoutMs;
+    this.tls = tls || null;
+    this.pin = pin || '';
   }
 
   async call(method, path, body) {
@@ -25,6 +32,8 @@ export class GatewayClient {
       body,
       headers: this.token ? { 'X-DSH-Token': this.token } : {},
       timeoutMs: this.timeoutMs,
+      tls: this.tls || undefined,
+      pin: this.pin || undefined,
     });
   }
 
@@ -88,6 +97,8 @@ export class GatewayClient {
       onOpen,
       onError,
       idleTimeoutMs,
+      tls: this.tls || undefined,
+      pin: this.pin || undefined,
     });
   }
 
@@ -121,16 +132,28 @@ export class GatewayClient {
   }
 }
 
-/** 从环境变量建一个客户端（GW_URL / GW_TOKEN / GW_TIMEOUT_MS）。 */
+/**
+ * 建一个客户端。地址与令牌由 core/nodes.mjs 一处解析：
+ * 环境变量 > nodes.json > 本机默认。这里不再写任何内网地址或令牌
+ * —— 出厂默认值里带别人的 IP 和一枚真令牌，是这次要修掉的根源。
+ */
 export function clientFromEnv(overrides) {
+  const conf = controlNode();
   return new GatewayClient(
     Object.assign(
       {
-        url: str('GW_URL', 'http://127.0.0.1:8800'),
-        token: str('GW_TOKEN', ''),
+        url: conf.url,
+        token: conf.token,
         timeoutMs: int('GW_TIMEOUT_MS', 60000),
+        tls: tlsOf(conf),
+        pin: conf.pin,
       },
       overrides || {},
     ),
   );
+}
+
+/** 解析出来的连接信息（ap doctor / check.mjs 用它把「连的是谁」打出来）。 */
+export function connectionInfo() {
+  return controlNode();
 }
