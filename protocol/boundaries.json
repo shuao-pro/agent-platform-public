@@ -408,6 +408,27 @@
       "path": "nodes/mac/agent.mjs",
       "pattern": "process\\.env\\.DSH_TLS_(CERT|KEY)",
       "must": "absent"
+    },
+    {
+      "id": "R33",
+      "claim": "ssh 配置只由 core/nodes.mjs 解析：别处自己读 DSH_SSH_* 或自己拼 nodes.json，就会出现「ap 说连 A、部署连 B」这种两边各说各话",
+      "path": "{core,bin,nodes,deploy,orchestrator,sdk}",
+      "except": [
+        "core/nodes.mjs"
+      ],
+      "pattern": "str\\(\\s*['\"]DSH_SSH_|process\\.env\\.DSH_SSH_",
+      "must": "absent"
+    },
+    {
+      "id": "R34",
+      "claim": "ssh 可执行文件的路径只出现在 deploy/ssh.mjs：Windows 上系统自带那份是坏的，散着写就会出现「一处能部署、另一处连不上」",
+      "path": "{core,bin,nodes,deploy,orchestrator,sdk}",
+      "except": [
+        "deploy/ssh.mjs",
+        "deploy/test/ssh.mjs"
+      ],
+      "pattern": "ssh\\.exe|/usr/bin/ssh",
+      "must": "absent"
     }
   ]
 }

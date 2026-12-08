@@ -230,12 +230,15 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 | `core/nodes.mjs` | 解析 `nodes.json`（默认 `$DSH_AGENT_HOME/nodes.json`，可用 `DSH_NODES_FILE` 换），给出「连哪台、用哪枚令牌、信哪张 CA、放行谁」；环境变量永远盖得住文件 | 不做连接，不重试，不判断节点死活 |
 | `core/tls.mjs` | 读证书与开关，产出服务端/客户端的选项；`describeServerTls` 供 `/health` 自述；`checkPin` 校验指纹 | 不建连接，不管业务 |
 | `deploy/certs.mjs` | 用 openssl 生成 CA + 叶子证书，收集 SAN，打印两端片段 | 不替你改配置，不读令牌 |
+| `deploy/ssh.mjs` | 找可用的 ssh（判据是 `ssh -V` 真报版本，不是文件存在）、拼远端命令、上传、在节点本机探健康 | 不读配置（`DSH_SSH_*` 只在 `core/nodes.mjs` 解析，R33），不选通道（那是 `push-mac.mjs` 的事） |
 
 三条硬约定：
 
 1. **声明了要加密就必须加密。** `DSH_TLS_REQUIRE=1` 而没有证书时抛 `tls_required`（进程起不来），绝不静默退成明文——否则「看起来开了 TLS」比明说没开更危险。
 2. **对外两口的 TLS 参数只算一次。** `nodes/mac/agent.mjs` 启动时算一次 `serverTls()`，8800 与 8767 全用它。各自读一遍环境变量，迟早出现「API 是 https、事件流还是明文」这种半瘫状态（R32 就是挡这个）。8765 只绑 `127.0.0.1`、保持明文：跨机流量由 `tailscale serve` 终结 TLS，本机环回不加密。
 3. **地址不写死在代码里。** 默认值只有本机回环；跨机要显式配。R30 把「源码里出现 `192.168.x.x` 或形如 `gw-xxxxxxxx` 的令牌」判成违规，因为写死一个内网地址等于把某个人的局域网当成产品默认值。
+
+4. **部署通道有两条，选哪条必须说清。** `deploy/push-mac.mjs` 默认 auto：配了 ssh 就先试 ssh，连不上退回执行口，并打印退回原因；`--ssh` 失败就失败，不许偷偷降级。理由是执行口是节点上的 HTTP 服务——节点半死（进程在、端口不通）时它先没，那时 ssh 是唯一的进门方式。
 
 指纹校验有个容易踩的坑：`checkPin` 只在 `socket.authorized !== false` 时执行。只配 pin 不配 CA 的请求会先因证书不受信而失败，此时若还去比指纹，就会把「不信这张证书」误报成「证书缺失」。
 
@@ -322,7 +325,7 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 
 ## 6. 边界如何被验证
 
-`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 31 条规则编译成 261 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`），失败即非零退出。
+`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 33 条规则编译成 447 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
 
 | 规则 | 断言内容 |
 |------|---------|
@@ -354,6 +357,8 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 | R30 | 节点地址与令牌只有一处来源：各层不得出现 `192.168.x.x` 或形如 `gw-xxxxxxxx` 的硬编码令牌（注释里的举例也会被拦——规则不做豁免，免得「只是注释」变成后门） |
 | R31 | TLS 只在 `core/http.mjs` / `core/tls.mjs` 实现：别处不得 `https.createServer(` 或自己拼 `rejectUnauthorized:` |
 | R32 | 对外两口共用一份 TLS 参数：`nodes/mac/agent.mjs` 不得自己读 `DSH_TLS_CERT` / `DSH_TLS_KEY` |
+| R33 | ssh 配置只有一处来源：各层不得自己读 `DSH_SSH_*`（`core/nodes.mjs` 例外） |
+| R34 | ssh 可执行文件路径只出现在 `deploy/ssh.mjs`：别处不得写死 `ssh.exe` / `/usr/bin/ssh` |
 
 R4 曾经写成 absent（「不得内联四分类名单」），结果语义层自己也被判违规——**规则也要检查自洽性**，已改为 present。
 

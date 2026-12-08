@@ -150,6 +150,8 @@ node deploy/check.mjs
 node deploy/push-mac.mjs             # 打包 → 上传 → 解包 → 预检 → 切换 → 健康检查
 node deploy/push-mac.mjs --check     # 只预检，不切换
 node deploy/push-mac.mjs --no-swap   # 只送到 ~/src/agent-platform
+node deploy/push-mac.mjs --ssh       # 只走 ssh（没配或连不上直接失败）
+node deploy/push-mac.mjs --http      # 只走执行口
 
 # Mac 侧直接跑
 zsh deploy/mac/swap.sh               # --check / --status / --drop-prev
@@ -175,6 +177,36 @@ zsh deploy/mac/swap.sh               # --check / --status / --drop-prev
 结论只有四种：`CHECK_OK`（预检过、没动服务）、`SWAP_OK`（已切换）、`SWAP_ROLLED_BACK`（已回滚，坏的一份在 `app.failed-<ts>`）、`ROLLBACK_FAILED`（要人上机）。
 
 实测：270 KB 的包 **3.4 秒**完成打包→上传→解包→预检→切换→健康检查；预检单跑 1.4 秒。
+
+### 部署走哪条通道（ssh 优先，执行口兜底）
+
+代码怎么送到 Mac 上有两条路，默认 auto：
+
+| 通道 | 走什么 | 需要什么 | 什么时候先没 |
+| --- | --- | --- | --- |
+| ssh | `ssh` 的 stdin/stdout 灌字节，再在节点本机跑 `curl /health` | 清单里有 `ssh` 块、Mac 的 `~/.ssh/authorized_keys` 里有你的公钥 | 只在 sshd 挂或网络断时 |
+| 执行口 | 节点上的 HTTP：`/ping` → `/upload` → `/exec` | 控制面能连到 8767（或 8800 的 `/upload`） | 节点进程半死（进程在、端口不通）时先没 |
+
+两条都通时用 ssh，因为它是**节点外**的通道：执行口本身就是节点上的一个 HTTP 服务，
+节点坏得最难看的时候（服务没起来、旧版本还在跑、plist 改坏了）它恰好最不可用。
+
+清单里加 ssh（完整字段见 [CLI 文档](./CLI.md#ap-deploy-check--push)）：
+
+```json
+"ssh": { "host": "<mac-host>", "user": "you", "key": "C:/Users/you/.ssh/id_ed25519" }
+```
+
+第一次要装公钥（装一次就够，之后 restart 不影响）：
+
+```bash
+ssh-copy-id -i ~/.ssh/id_ed25519.pub you@<mac-host>
+```
+
+刻意不做的事：**auto 退回执行口时一定把原因打出来**，`--ssh` 则不许悄悄降级。
+「通道换了但没人知道」比「通道换了」更难查——排查时会拿旧通道的日志解释新通道的现象。
+
+Windows 上要挑 ssh 客户端：系统自带的 `C:\Windows\System32\OpenSSH\ssh.exe` 实测任何参数都 exit 255、零输出；
+能用的是 `C:\Program Files\Git\usr\bin\ssh.exe`。`deploy/ssh.mjs` 按顺序试，判据是 `ssh -V` 真报出版本号。
 
 ### 上传是怎么过去的（POST /upload）
 

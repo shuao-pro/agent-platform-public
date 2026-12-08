@@ -43,6 +43,9 @@ jobs:
       # 统一入口 ap：动作表、计划名解析、退出码、--json 形状。
       # 它自己不干活（全部委托），所以这里只钉「转发有没有转歪」——
       # 尤其是退出码：脚本里 `ap run ... || exit` 完全依赖它原样透传。
+      # ssh 只在不 mock 的情况下才证明得了：有本地 sshd 就真连真传，没有就跳过并说明。
+      - name: ssh transport (deploy channel)
+        run: node deploy/test/ssh.mjs
       - name: tls (certs, pins, nodes.json)
         run: node core/test/tls.mjs
       - name: cli entry (ap)

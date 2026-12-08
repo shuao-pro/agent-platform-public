@@ -50,9 +50,19 @@ function targets(pattern) {
   return out;
 }
 
+/**
+ * 规则的 path 只能列「范围」，有些规则真正想说的是「只有某一个文件可以这么做」
+ * （比如只有 core/nodes.mjs 能解析 ssh 配置）。用 except 列出被允许的那几个，
+ * 它们会被计成 PASS 而不是被漏掉 —— 「允许」和「没扫到」不是一回事。
+ */
 const results = [];
 for (const rule of DOC.rules) {
+  const except = new Set(rule.except || []);
   for (const t of targets(rule.path)) {
+    if (except.has(t.rel)) {
+      results.push({ rule: rule.id, file: t.rel, status: "PASS", note: rule.claim + " (allowed by except)" });
+      continue;
+    }
     if (t.missing) {
       results.push({ rule: rule.id, file: t.rel, status: "SKIP", note: "file not found" });
       continue;

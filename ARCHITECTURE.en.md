@@ -234,12 +234,15 @@ Three things, each with exactly one home; nobody writes them a second time:
 | `core/nodes.mjs` | Parses `nodes.json` (default `$DSH_AGENT_HOME/nodes.json`, overridable with `DSH_NODES_FILE`) and answers "which node, which token, which CA, who is allowed"; environment variables always beat the file | Connect, retry, judge whether a node is alive |
 | `core/tls.mjs` | Reads certificates and switches, produces server/client options; `describeServerTls` lets `/health` describe itself; `checkPin` verifies a fingerprint | Open connections, know anything about the business |
 | `deploy/certs.mjs` | Generates a CA plus a leaf certificate with openssl, collects SANs, prints the snippets both sides need | Edit your config, read tokens |
+| `deploy/ssh.mjs` | Finds a usable ssh (judged by `ssh -V` printing a version, not by the file existing), builds the remote command, uploads, probes health from the node itself | Read config (`DSH_SSH_*` is parsed only in `core/nodes.mjs`, R33), choose a transport (that is `push-mac.mjs`'s job) |
 
 Three hard agreements:
 
 1. **Declaring TLS means TLS.** With `DSH_TLS_REQUIRE=1` and no certificate, startup throws `tls_required` instead of silently falling back to plaintext — "looks encrypted" is worse than "said plainly it is not".
 2. **The two external listeners compute TLS parameters once.** `nodes/mac/agent.mjs` computes `serverTls()` once at startup and 8800 / 8767 both use it. 8765 binds `127.0.0.1` only and stays plaintext: cross-machine traffic is TLS-terminated by `tailscale serve`, and a loopback hop is not a cable. Reading the environment once per listener eventually produces the half-broken state where the API is https and the event stream is still plaintext (R32 exists for that).
 3. **Addresses are not hardcoded.** The built-in default is loopback only; cross-machine is explicit configuration. R30 treats "a `192.168.x.x` literal or a `gw-xxxxxxxx` token in source" as a violation, because a baked-in LAN address means shipping one person's network as the product default.
+
+4. **A deploy has two possible transports, and the chosen one must be stated.** `deploy/push-mac.mjs` defaults to auto: try ssh when configured, fall back to the execution port and print why; `--ssh` fails rather than silently downgrading. The reason is that the execution port *is* an HTTP service on the node — a half-dead node (process alive, port closed) takes it out first, and ssh is then the only way in.
 
 One trap worth remembering: `checkPin` runs only when `socket.authorized !== false`. A request with a pin but no CA fails at the trust step first, and comparing the fingerprint there would report "certificate missing" when the truth is "I do not trust this certificate".
 
@@ -327,7 +330,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 
 ## 6. How boundaries are verified
 
-`protocol/check-boundaries.mjs` compiles the 31 rules of `boundaries.json` into 261 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
+`protocol/check-boundaries.mjs` compiles the 33 rules of `boundaries.json` into 447 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
 
 | Rule | What the assertion checks |
 |------|---------|
@@ -359,6 +362,8 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 | R30 | The node address and token have one source: no layer may contain a `192.168.x.x` literal or a hardcoded token shaped like `gw-xxxxxxxx` (examples in comments are caught too — the rule grants no exemption, so "only a comment" cannot become a back door) |
 | R31 | TLS is implemented only in `core/http.mjs` / `core/tls.mjs`: nothing else may call `https.createServer(` or assemble `rejectUnauthorized:` |
 | R32 | The two external listeners share one set of TLS parameters: `nodes/mac/agent.mjs` must not read `DSH_TLS_CERT` / `DSH_TLS_KEY` itself |
+| R33 | ssh config has one source: no layer may read `DSH_SSH_*` itself (`core/nodes.mjs` excepted) |
+| R34 | The ssh executable path appears only in `deploy/ssh.mjs`: nothing else may hardcode `ssh.exe` / `/usr/bin/ssh` |
 
 R4 was once written as absent ("must not inline the four-class list"), and the semantic layer itself ended up flagged as a violation — **rules must be checked for self-consistency too**; it has been changed to present.
 

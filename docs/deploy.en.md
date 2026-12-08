@@ -150,6 +150,8 @@ Addresses come from `nodes.json` (see `ap nodes`); `GW_URL` / `GW_TOKEN` / `WIRE
 node deploy/push-mac.mjs             # pack → upload → unpack → preflight → switch → health check
 node deploy/push-mac.mjs --check     # preflight only, no switch
 node deploy/push-mac.mjs --no-swap   # only deliver to ~/src/agent-platform
+node deploy/push-mac.mjs --ssh       # ssh only (fail when unset or unreachable)
+node deploy/push-mac.mjs --http      # execution port only
 
 # On the Mac side, run it directly
 zsh deploy/mac/swap.sh               # --check / --status / --drop-prev
@@ -175,6 +177,36 @@ Environment variables: `DSH_SWAP_PORTS` (the three spare ports, default `8900,89
 There are only four outcomes: `CHECK_OK` (preflight passed, services untouched), `SWAP_OK` (switched), `SWAP_ROLLED_BACK` (rolled back, the bad copy is in `app.failed-<ts>`), `ROLLBACK_FAILED` (a human has to get on the machine).
 
 Measured: a 270 KB package completes pack → upload → unpack → preflight → switch → health check in **3.4 seconds**; the preflight alone takes 1.4 seconds.
+
+### Which Channel a Deploy Takes (ssh first, port as fallback)
+
+There are two ways to get code onto the Mac; the default is auto:
+
+| Channel | What it uses | What it needs | What dies first |
+| --- | --- | --- | --- |
+| ssh | bytes through `ssh`'s stdin/stdout, then `curl /health` on the node itself | an `ssh` block in the manifest and your public key in the Mac's `~/.ssh/authorized_keys` | only when sshd is down or the network is gone |
+| execution port | HTTP on the node: `/ping` → `/upload` → `/exec` | the control plane can reach 8767 (or 8800's `/upload`) | when the node process is half-dead (alive, port closed) |
+
+When both work, ssh wins, because it lives **outside** the node: the execution port *is* an HTTP service on the node,
+so it is exactly what becomes unavailable in the ugliest failures (service never started, old version still running, a broken plist).
+
+Add ssh to the manifest (full fields in the [CLI document](./CLI.en.md#ap-deploy-check--push)):
+
+```json
+"ssh": { "host": "<mac-host>", "user": "you", "key": "C:/Users/you/.ssh/id_ed25519" }
+```
+
+Install the key once (it survives restarts):
+
+```bash
+ssh-copy-id -i ~/.ssh/id_ed25519.pub you@<mac-host>
+```
+
+Deliberately not done: **auto always prints why it fell back to the port**, and `--ssh` is never allowed to downgrade silently.
+"Switched channels and nobody knew" is harder to debug than the switch itself — you end up explaining a new channel's behaviour with the old channel's logs.
+
+On Windows, pick the ssh client carefully: the built-in `C:\Windows\System32\OpenSSH\ssh.exe` exits 255 with no output for every argument;
+the working one is `C:\Program Files\Git\usr\bin\ssh.exe`. `deploy/ssh.mjs` tries them in order and accepts only one whose `ssh -V` prints a version.
 
 ### How the Upload Gets Across (POST /upload)
 

@@ -5,21 +5,30 @@
  *   node deploy/push-mac.mjs             # 打包 → 上传 → 解包 → swap → 验证
  *   node deploy/push-mac.mjs --check     # 只让节点预检新代码，不切换
  *   node deploy/push-mac.mjs --no-swap   # 只把代码送到 ~/src/agent-platform
+ *   node deploy/push-mac.mjs --ssh       # 强制走 ssh（连不上就失败，不退回）
+ *   node deploy/push-mac.mjs --http      # 强制走执行口（8767 的 /exec）
  *
- * 走的是节点的直连执行口（默认看 nodes.json 的 wire，网线）。为什么不用 Taildrop：
- * 它偶尔返回 rc=0 但文件没落地；为什么不用切 base64 片段：一个 270KB 的包要传
- * 300 多次 /exec，中途失败就是半包。所以节点提供了 POST /upload（单次流式落盘）。
+ * 默认是 auto：有 ssh 配置就优先 ssh，连不上才退回执行口，并打印为什么退回。
  *
- * 前置：节点已在跑且版本包含 /upload（第一次升级这个能力本身要用旧的 push 方式）。
+ * 为什么要有 ssh 这条路：执行口 /exec 活在 nodes/mac/agent.mjs 里。节点进程崩了，
+ * 那条路就一起没了 —— 而那正好是最需要把新代码送上去的时候。sshd 是另一个进程，
+ * 所以它是救火通道。反过来，ssh 没配好（没装公钥）时执行口仍然是最省事的，
+ * 所以两边都留着，让它们互相兜底。
+ *
+ * 传输层只负责「送字节 / 跑命令 / 看一眼 health」；解包、切换、回滚仍然全在节点上由
+ * deploy/mac/swap.sh 决定 —— 控制面不猜节点的目录结构。
+ *
  * 环境变量：DSH_WIRE_URL / DSH_WIRE_TOKEN / DSH_GATEWAY_TOKEN / DSH_MAC_REPO / DSH_MAC_HOME
+ *           DSH_SSH_HOST / DSH_SSH_USER / DSH_SSH_PORT / DSH_SSH_KEY （见 ap nodes）
  */
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
-import { controlNode, tlsOf } from '../core/nodes.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { controlNode, tlsOf } from '../core/nodes.mjs';
+import * as ssh from './ssh.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(HERE);
@@ -42,19 +51,12 @@ const WIRE_TOKEN = process.env.DSH_WIRE_TOKEN || '';
 const GW_TOKEN = process.env.DSH_GATEWAY_TOKEN || CONF.token;
 const MAC_REPO = process.env.DSH_MAC_REPO || '~/src/agent-platform';
 const SWAP_LOG = '/tmp/dsh-swap.log';
+/** 单引号常量：见解包那行，cmd 模式下远端命令不能出现双引号。 */
+const QUOTE = String.fromCharCode(39);
 const args = new Set(process.argv.slice(2));
 const CHECK_ONLY = args.has('--check');
 const NO_SWAP = args.has('--no-swap');
-
-// 凭据没有默认值：仓库里不留令牌。
-if (!WIRE_TOKEN) {
-  console.error('需要 DSH_WIRE_TOKEN（执行通道令牌）：DSH_WIRE_TOKEN=<令牌> node deploy/push-mac.mjs');
-  process.exit(2);
-}
-if (!GW_TOKEN) {
-  console.error('需要 DSH_GATEWAY_TOKEN（网关令牌）：DSH_GATEWAY_TOKEN=<令牌> node deploy/push-mac.mjs');
-  process.exit(2);
-}
+const WANT = args.has('--ssh') ? 'ssh' : args.has('--http') ? 'http' : 'auto';
 
 const ts = () => new Date().toISOString().slice(11, 19);
 const log = (msg) => console.log('[' + ts() + '] ' + msg);
@@ -107,29 +109,131 @@ function request(url, { method = 'GET', body = null, headers = {}, timeoutMs = 1
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function exec(cmd, timeout = 120) {
-  const r = await request(WIRE + '/exec', {
-    method: 'POST',
-    body: Buffer.from(JSON.stringify({ cmd, timeout })),
-    headers: { 'Content-Type': 'application/json' },
-    timeoutMs: (timeout + 30) * 1000,
-  });
-  if (r.status !== 200 || !r.json) throw new Error('exec failed: ' + r.status + ' ' + r.text.slice(0, 200));
-  return r.json;
+/** 健康检查打 API 口（8800），协议跟直连口一致：上了 https 就别再回落到明文。 */
+function healthUrl() {
+  const u = new URL(WIRE);
+  u.port = String(CONF.port || 8800);
+  return u.origin + '/health';
 }
 
-async function waitWireUp(maxMs = 90000) {
-  const started = Date.now();
-  while (Date.now() - started < maxMs) {
-    try {
-      const r = await request(WIRE + '/ping', { timeoutMs: 3000 });
-      if (r.status === 200) return Math.round((Date.now() - started) / 100) / 10;
-    } catch {
-      /* 还在重启 */
+// ---- 传输层：两个实现，同一组方法 ----------------------------------------
+
+/** 执行口：/upload + /exec，全部走节点进程。 */
+function wireTransport() {
+  return {
+    kind: 'wire',
+    label: '执行口 ' + WIRE,
+    async check() {
+      const started = Date.now();
+      const maxMs = 5000;
+      /** 最后一次见到的东西：非 200 的状态码，或网络错误码。用来把「没带钥匙」和「没开机」分开。 */
+      let last = null;
+      while (Date.now() - started < maxMs) {
+        try {
+          const r = await request(WIRE + '/ping', { timeoutMs: 3000 });
+          if (r.status === 200) return { ok: true, ms: Date.now() - started };
+          /**
+           * 401/403 是结论，不是噪音：重试 5 秒也不会变对，而且会让人以为是节点没起来。
+           */
+          if (r.status === 401 || r.status === 403) {
+            return {
+              ok: false,
+              why: '执行口拒绝了鉴权（' + r.status + '）：检查 DSH_WIRE_TOKEN / DSH_GATEWAY_TOKEN，或 nodes.json 的 token_env；只想走 ssh 就配 ssh 块（见 ap nodes）',
+            };
+          }
+          last = r.status;
+        } catch (e) {
+          last = (e && e.code) || 'error';
+        }
+        await sleep(300);
+      }
+      return { ok: false, why: '连不上 ' + WIRE + '（网线通吗？地址见 ap nodes；节点在跑吗？）' + (last ? ' · 最后一次：' + last : '') };
+    },
+    async exec(cmd, timeout = 120) {
+      const r = await request(WIRE + '/exec', {
+        method: 'POST',
+        body: Buffer.from(JSON.stringify({ cmd, timeout })),
+        headers: { 'Content-Type': 'application/json' },
+        timeoutMs: (timeout + 30) * 1000,
+      });
+      if (r.status !== 200 || !r.json) {
+        return { code: -1, stdout: '', stderr: 'exec failed: ' + r.status + ' ' + r.text.slice(0, 200) };
+      }
+      return { code: r.json.exit || 0, stdout: String(r.json.stdout || ''), stderr: String(r.json.stderr || '') };
+    },
+    async up(remotePath, file, size) {
+      const r = await request(WIRE + '/upload?path=' + encodeURIComponent(remotePath), {
+        method: 'POST',
+        body: fs.readFileSync(file),
+        headers: { 'Content-Type': 'application/octet-stream' },
+        timeoutMs: 180000,
+      });
+      if (r.status !== 200 || !r.json || !r.json.ok) {
+        return { ok: false, error: '上传失败：' + r.status + ' ' + r.text.slice(0, 300) };
+      }
+      return { ok: r.json.bytes === size, bytes: r.json.bytes, sha256: r.json.sha256, error: null };
+    },
+    async health() {
+      const h = await request(healthUrl(), { timeoutMs: 8000 }).catch(() => null);
+      if (!h) return { ok: false, error: 'no response' };
+      return h.json && h.json.ok === true ? { ok: true, json: h.json } : { ok: false, error: h.text.slice(0, 200) };
+    },
+  };
+}
+
+/** ssh：另一条通道，不依赖节点进程。 */
+async function sshTransport(cfg) {
+  const found = await ssh.findSsh(cfg.bin);
+  const c = Object.assign({}, cfg, { bin: found.bin });
+  return {
+    kind: 'ssh',
+    label: 'ssh ' + found.version + ' → ' + ssh.target(c),
+    version: found.version,
+    async check() {
+      const r = await ssh.reachable(c);
+      return r.ok ? { ok: true, ms: r.ms } : { ok: false, why: r.stderr || 'exit ' + r.code };
+    },
+    exec(cmd, timeout = 120) {
+      return ssh.run(c, cmd, { timeoutMs: (timeout + 30) * 1000 }).then((r) => ({
+        code: r.code,
+        stdout: r.stdout,
+        stderr: r.stderr,
+      }));
+    },
+    async up(remotePath, file) {
+      const r = await ssh.upload(c, file, remotePath);
+      return { ok: r.ok, bytes: r.bytes, sha256: r.sha256, error: r.error || (r.ok ? null : 'sha256 不一致：本地 ' + r.sha256 + '，远端 ' + r.remoteSha) };
+    },
+    async health() {
+      const h = await ssh.health(c, { port: CONF.port || 8800, tls: /^https:/.test(WIRE) });
+      return h.ok ? { ok: true, json: h.json, insecure: h.insecure } : { ok: false, error: h.error };
+    },
+  };
+}
+
+/**
+ * 选通道。auto 的语义是「有 ssh 就用 ssh，用不了才退」，并且一定要把退回的原因
+ * 打出来 —— 「为什么这次没走 ssh」是排障时第一个要问的问题。
+ */
+async function pickTransport() {
+  if (WANT === 'http') return { t: wireTransport(), why: '--http 指定' };
+  if (!CONF.ssh) {
+    if (WANT === 'ssh') {
+      throw new Error('--ssh 但没有 ssh 配置：在 nodes.json 里给节点加 ssh 块，或用 DSH_SSH_HOST（见 ap nodes）');
     }
-    await sleep(500);
+    return { t: wireTransport(), why: '没有 ssh 配置' };
   }
-  return -1;
+  let t;
+  try {
+    t = await sshTransport(CONF.ssh);
+  } catch (e) {
+    if (WANT === 'ssh') throw e;
+    return { t: wireTransport(), why: 'ssh 不可用（' + e.message + '）' };
+  }
+  const r = await t.check();
+  if (r.ok) return { t, why: WANT === 'ssh' ? '--ssh 指定' : '有 ssh 配置且连得上' };
+  if (WANT === 'ssh') throw new Error('ssh 连不上 ' + ssh.target(CONF.ssh) + '：' + r.why);
+  return { t: wireTransport(), why: 'ssh 连不上（' + r.why + '）' };
 }
 
 /** Windows 上 PATH 里的 tar 可能是 MSYS 的（它把 D:\... 当成远程主机名），
@@ -168,35 +272,30 @@ function pack() {
 
 async function main() {
   const t0 = Date.now();
-  const ping = await waitWireUp(5000);
-  if (ping < 0) throw new Error('连不上执行口 ' + WIRE + '（网线通吗？地址见 ap nodes；节点在跑吗？）');
-  log('执行口可达 ' + WIRE);
+  const picked = await pickTransport();
+  const t = picked.t;
+  log('通道 ' + t.label + '（' + picked.why + '）');
+  const up = await t.check();
+  if (!up.ok) throw new Error('节点不可达：' + (up.why || '未知原因'));
+  log('通道可达 ' + (up.ms || 0) + 'ms');
 
   const { file, size } = pack();
 
   // ---- 1. 上传整包 -------------------------------------------------------
   const remote = '/tmp/dsh-push-' + Date.now() + '.tgz';
-  const up = await request(WIRE + '/upload?path=' + encodeURIComponent(remote), {
-    method: 'POST',
-    body: fs.readFileSync(file),
-    headers: { 'Content-Type': 'application/octet-stream' },
-    timeoutMs: 180000,
-  });
-  if (up.status !== 200 || !up.json || !up.json.ok) {
-    throw new Error('上传失败：' + up.status + ' ' + up.text.slice(0, 300));
-  }
-  if (up.json.bytes !== size) throw new Error('上传字节数不符：本地 ' + size + '，节点 ' + up.json.bytes);
-  log('上传完成 ' + up.json.bytes + ' B  sha256 ' + String(up.json.sha256).slice(0, 12) + '…  →  ' + remote);
+  const sent = await t.up(remote, file, size);
+  if (!sent.ok) throw new Error(sent.error || '上传失败');
+  log('上传完成 ' + sent.bytes + ' B  sha256 ' + String(sent.sha256).slice(0, 12) + '…  →  ' + remote);
 
   // ---- 2. 解包到 ~/src/agent-platform ------------------------------------
-  const unpack = await exec(
+  const unpack = await t.exec(
     'set -e; cd; rm -rf ' + MAC_REPO + '.new; mkdir -p ' + MAC_REPO + '.new; ' +
       'tar -xzf ' + remote + ' -C ' + MAC_REPO + '.new; rm -f ' + remote + '; ' +
       'rm -rf ' + MAC_REPO + '; mv ' + MAC_REPO + '.new ' + MAC_REPO + '; ' +
-      'echo UNPACKED $(cd ' + MAC_REPO + ' && ls | tr "\\n" " ")',
+      'echo UNPACKED $(cd ' + MAC_REPO + ' && ls | tr ' + QUOTE + '\\n' + QUOTE + ' ' + QUOTE + ' ' + QUOTE + ')',
     180,
   );
-  if (unpack.exit !== 0) throw new Error('解包失败：' + (unpack.stderr || '').slice(0, 400));
+  if (unpack.code !== 0) throw new Error('解包失败：' + (unpack.stderr || '').slice(0, 400));
   log('解包完成：' + String(unpack.stdout || '').trim());
 
   if (NO_SWAP) {
@@ -207,8 +306,8 @@ async function main() {
   // ---- 3. 让节点自己换（detach + 预检 + 回滚，见 deploy/mac/swap.sh）-----
   const flag = CHECK_ONLY ? '--check' : '';
   log(CHECK_ONLY ? '让节点预检新代码（不切换）' : '让节点切换（会重启 agent，连接会断一下）');
-  const swap = await exec('zsh ' + MAC_REPO + '/deploy/mac/swap.sh ' + flag, 60);
-  if (swap.exit !== 0) {
+  const swap = await t.exec('zsh ' + MAC_REPO + '/deploy/mac/swap.sh ' + flag, 60);
+  if (swap.code !== 0) {
     throw new Error('swap 启动失败：' + (swap.stdout || '') + (swap.stderr || ''));
   }
   const started = String(swap.stdout || '')
@@ -217,42 +316,29 @@ async function main() {
   log(started || 'swap 已启动');
 
   if (CHECK_ONLY) {
-    // --check 是前台跑的，输出已经在 stdout 里
     const out = String(swap.stdout || '');
     log(out.includes('CHECK_OK') ? 'CHECK_OK 新代码自检通过' : '预检没通过，看上面的输出');
     process.exitCode = out.includes('CHECK_OK') ? 0 : 1;
     return;
   }
 
-  // ---- 4. 等日志出现结论（通道中途会断，所以要重试）---------------------
+  // ---- 4. 等日志出现结论（执行口那条会中途断，所以要重试）-----------------
   const deadline = Date.now() + 180000;
   let text = '';
   while (Date.now() < deadline) {
     await sleep(1000);
-    try {
-      const tail = await exec('tail -60 ' + SWAP_LOG, 15);
-      text = String(tail.stdout || '');
-      if (text.includes('SWAP_OK') || text.includes('SWAP_ROLLED_BACK') || text.includes('\n!! ')) break;
-    } catch {
-      /* 通道还在重启 */
-    }
+    const tail = await t.exec('tail -60 ' + SWAP_LOG, 15);
+    text = String(tail.stdout || '');
+    if (text.includes('SWAP_OK') || text.includes('SWAP_ROLLED_BACK') || text.includes('\n!! ')) break;
   }
   if (!text) throw new Error('180s 内没读到切换日志 ' + SWAP_LOG);
   log('切换完成（+' + Math.round((Date.now() - t0) / 1000) + 's）');
 
   const lastSwap = text.slice(Math.max(0, text.lastIndexOf('SWAP_OK')));
 
-  const healthUrl = (() => {
-    // 健康检查打 API 口（8800），协议跟直连口一致：上了 https 就别再回落到明文。
-    const u = new URL(WIRE);
-    u.port = String(CONF.port || 8800);
-    return u.origin + '/health';
-  })();
-  const health = await request(healthUrl, { timeoutMs: 8000 }).catch(
-    () => null,
-  );
-  const h = health && health.json;
-  if (!h || h.ok !== true) throw new Error('节点 /health 不正常：' + (health ? health.text.slice(0, 200) : 'no response'));
+  const health = await t.health();
+  const h = health.json;
+  if (!health.ok || !h) throw new Error('节点 /health 不正常：' + (health.error || 'no response'));
   log('健康：node ' + h.node_id + '  workers ' + (h.workers ? h.workers : '?') + '  uptime ' + h.uptime_s + 's');
   if (typeof h.uptime_s === 'number' && h.uptime_s > 300) {
     log('注意：进程已跑 ' + h.uptime_s + 's，可能没有真的重启（检查 launchctl）');

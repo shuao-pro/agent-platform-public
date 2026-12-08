@@ -345,6 +345,9 @@ async function cmdNodes(argv) {
   row('pin', conf.pin || t('（未配置）', '(unset)'));
   row(t('监听', 'bind'), conf.bind + ':' + conf.port);
   row(t('放行', 'allow'), conf.allow.join(', '));
+  row('ssh', conf.ssh
+    ? (conf.ssh.user ? conf.ssh.user + '@' : '') + conf.ssh.host + ':' + conf.ssh.port + (conf.ssh.key ? t('  私钥 ', '  key ') + conf.ssh.key : t('  无指定私钥（用 ssh 默认）', '  no key (ssh default)'))
+    : t('（未配置，部署只能走执行口）', '(unset — deploys must use the execution port)'));
   for (const w of conf.warnings) console.log('  ! ' + w);
   return 0;
 }
@@ -560,7 +563,7 @@ const GROUPS = [
     [() => t('node <子命令> …', 'node <subcommand> …'), () => t('节点客户端：health/submit/wait/list/logs/cancel/…', 'node client: health/submit/wait/list/logs/cancel/…')],
     [() => t('doctor [--json]', 'doctor [--json]'), () => t('体检：node、数据目录、计划、台账、助手、节点、端口', 'health check: node, data dir, plans, ledgers, agents, node, port')],
     [() => t('deploy check', 'deploy check'), () => t('端到端健康检查（本机桥 → 节点 → 直连通道 → 协议）', 'end-to-end check (local bridge -> node -> direct channel -> protocol)')],
-    [() => t('deploy push [--check] [--no-swap]', 'deploy push [--check] [--no-swap]'), () => t('打包上传并热切换 Mac 节点', 'pack, upload and hot-swap the Mac node')],
+    [() => t('deploy push [--check] [--no-swap] [--ssh|--http]', 'deploy push [--check] [--no-swap] [--ssh|--http]'), () => t('打包上传并热切换 Mac 节点（默认优先 ssh，连不上退回执行口）', 'pack, upload and hot-swap the Mac node (ssh first, falls back to the port)')],
     [() => t('selfcheck [计划名]', 'selfcheck [plan]'), () => t('跑全部计划并核对 EXPECT 表', 'run every plan and check it against the EXPECT table')],
     [() => t('test [过滤词]', 'test [filter]'), () => t('跑 test:all（与 CI 同一条链），失败即停', 'run test:all (the same chain as CI), stopping at the first failure')],
   ]],
@@ -744,7 +747,7 @@ const ACTIONS = {
     const sub = r[0];
     if (sub === 'check') return runScript('deploy/check.mjs', r.slice(1));
     if (sub === 'push') return runScript('deploy/push-mac.mjs', r.slice(1));
-    console.error(t('ap: 用法 ap deploy check | ap deploy push [--check] [--no-swap]', 'ap: usage: ap deploy check | ap deploy push [--check] [--no-swap]'));
+    console.error(t('ap: 用法 ap deploy check | ap deploy push [--check] [--no-swap] [--ssh|--http]', 'ap: usage: ap deploy check | ap deploy push [--check] [--no-swap] [--ssh|--http]'));
     return 2;
   },
   selfcheck: (r) => runScript('orchestrator/selfcheck.mjs', r),

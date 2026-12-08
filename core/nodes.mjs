@@ -19,7 +19,8 @@
  *         "token_env": "GW_TOKEN",
  *         "bind": "0.0.0.0",
  *         "port": 8800,
- *         "allow": ["<control-plane-ip>"]
+ *         "allow": ["<control-plane-ip>"],
+ *         "ssh": { "host": "mac-mini", "user": "you", "port": 22, "key": "~/.ssh/id_ed25519" }
  *       }
  *     }
  *   }
@@ -29,6 +30,9 @@
  *   2. 文件里不写令牌，只写 token_env 指到哪一枚；真写在文件里的 token 也接受，
  *      但 ap doctor 会警告（文件可能被提交）。
  *   3. 文件不存在不是错误 —— 单机跑的时候没有清单也应该能起。
+ *
+ * ssh 是可选的第二条通道：节点进程崩了以后 8767 的 /exec 也就没了，而那时正需要把新代码
+ * 送上去。它只承载部署，不承载任务。
  */
 
 import fs from 'node:fs';
@@ -104,6 +108,30 @@ export function controlNode(name, file) {
   const cert = str('GW_CLIENT_CERT') || resolveIn(dir, entry.cert);
   const key = str('GW_CLIENT_KEY') || resolveIn(dir, entry.key);
 
+  /**
+   * SSH 通道：部署的第二条路。
+   *
+   * 为什么需要它：节点进程崩了，8767 的 /exec 就一起没了 —— 而那正好是最需要把新代码
+   * 送过去的时候。sshd 由 launchd 之外的东西活着，所以它是救火通道。只用于部署与探活，
+   * 不承载任务（任务是 HTTP 提交的，这条路上没有「任务」这个概念）。
+   */
+  const sshEntry = entry.ssh && typeof entry.ssh === 'object' ? entry.ssh : {};
+  const sshHost = str('DSH_SSH_HOST') || sshEntry.host || '';
+  const sshKey = str('DSH_SSH_KEY') || resolveIn(dir, sshEntry.key) || '';
+  const sshConf = sshHost
+    ? {
+        host: sshHost,
+        user: str('DSH_SSH_USER') || sshEntry.user || '',
+        port: int('DSH_SSH_PORT', sshEntry.port || 22),
+        key: sshKey,
+        // Windows 节点的 sshd 默认 shell 是 cmd.exe，需要包一层（bash.exe -c ...）。
+        remoteShell: str('DSH_SSH_REMOTE_SHELL') || sshEntry.remoteShell || '',
+        remoteShellKind: str('DSH_SSH_SHELL_KIND') || sshEntry.remoteShellKind || 'posix',
+        bin: str('DSH_SSH_BIN') || sshEntry.bin || '',
+        timeoutMs: int('DSH_SSH_TIMEOUT_MS', sshEntry.timeoutMs || 120000),
+      }
+    : null;
+
   const warnings = [];
   // 没清单也没令牌 = 单机跑本地计划，这不是问题；配了清单还缺令牌才是问题。
   if (!token && st.exists) warnings.push('没有令牌（GW_TOKEN 或 nodes.json 的 token_env 都没给）');
@@ -112,6 +140,9 @@ export function controlNode(name, file) {
     warnings.push('节点是 https，但既没有 ca 也没有 pin：自签证书会握手失败（cert_untrusted）');
   }
   if (process.env.GW_INSECURE) warnings.push('GW_INSECURE=1：不校验证书，链路上任何人可冒充节点');
+  if (sshConf && sshConf.key && !fs.existsSync(sshConf.key)) {
+    warnings.push('ssh 私钥不存在：' + sshConf.key);
+  }
 
   return {
     file: st.file,
@@ -125,6 +156,7 @@ export function controlNode(name, file) {
     pin,
     cert,
     key,
+    ssh: sshConf,
     bind: str('DSH_GATEWAY_BIND') || entry.bind || '0.0.0.0',
     port: int('DSH_GATEWAY_PORT', int('DSH_AGENT_PORT', entry.port || 8800)),
     // 白名单的默认值只放本机：跨机必须显式放行（部署脚本会打印要放行谁）。

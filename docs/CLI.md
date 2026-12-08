@@ -56,7 +56,7 @@ ap help                       # 之后任意目录都能用
 | `ap nodes` | 看现在连的是哪台节点、令牌/CA 从哪来、放行了谁 | `--json` |
 | `ap doctor` | 体检：node、目录、计划、台账、节点、端口 | 无 |
 | `ap deploy check` | 端到端四层健康检查 | `node deploy/check.mjs` |
-| `ap deploy push` | 打包上传并热切换 Mac 节点 | `node deploy/push-mac.mjs` |
+| `ap deploy push` | 打包上传并热切换 Mac 节点（优先 ssh） | `node deploy/push-mac.mjs` |
 | `ap selfcheck [计划名]` | 跑全部计划并核对 EXPECT 表 | `node orchestrator/selfcheck.mjs` |
 | `ap test [过滤词]` | 跑 `test:all`（与 CI 同一条链） | `npm run test:all` |
 | `ap version` | 版本、协议版本、node、仓库路径 | 无 |
@@ -239,6 +239,54 @@ console: 换一个端口：ap console --port 8791，或先停掉占用者
 
 细节见 README 的「Web 控制台」一节。
 
+### ap deploy check / push
+
+`ap deploy push` 把这份代码打包送到 Mac 节点并热切换。传输有两条路：**ssh**（优先）和**执行口**（HTTP 分段上传）。
+
+```bash
+ap deploy check              # 端到端检查（本机桥 → 节点 → 直连通道 → ssh → 协议）
+ap deploy push               # 默认 auto：配了 ssh 就先试 ssh，连不上退回执行口
+ap deploy push --ssh         # 只用 ssh；没配或连不上直接失败，不偷偷退回
+ap deploy push --http        # 只用执行口
+ap deploy push --check       # 推完顺手跑一遍 check
+ap deploy push --no-swap     # 只上传，不热切换
+```
+
+第一行就写明走了哪条通道、以及为什么：
+
+```text
+$ ap deploy push --check
+通道 ssh（nodes.json 配了 ssh，优先试它）
+PACKED   128 个文件 4211 KB
+UPLOADED app.tgz 182331 B sha256 6f1c… → /Users/you/AgentPlatform/staging
+UNPACKED → app/
+SWAP_OK  3.4s
+```
+
+auto 退回执行口时会把原因打出来（`ssh 连不上：Permission denied (publickey,password,keyboard-interactive)`）——
+「悄悄换了通道」比「换通道」本身更难查。
+
+清单里配 ssh（相对路径按清单所在目录解析）：
+
+```json
+"ssh": {
+  "host": "<mac-host>",
+  "user": "you",
+  "port": 22,
+  "key": "C:/Users/you/.ssh/id_ed25519",
+  "remoteShellKind": "posix"
+}
+```
+
+三件容易踩的：
+
+- 私钥有口令时 ssh 会等交互输入，在 CI 或 agent 会话里等于卡死。去掉口令（`ssh-keygen -p -f <key> -N ''`），或起 ssh-agent 并让 `SSH_AUTH_SOCK` 指过去。
+- `remoteShellKind: "cmd"` 是给「远端默认 shell 是 cmd.exe」的节点用的；此时远端命令里不能出现双引号——`deploy/ssh.mjs` 会直接报错，不去猜 cmd 的转义规则。
+- 走 ssh 时节点**本机**要有 `curl`（健康检查在远端跑：`curl -sS -m 8 http://127.0.0.1:8800/health`，TLS 时加 `-k`——那是存活判断，不是信任判断）。
+
+Windows 上 ssh 客户端要挑：系统自带的 `C:\Windows\System32\OpenSSH\ssh.exe` 实测任何参数都 exit 255、零输出；能用的那份是 `C:\Program Files\Git\usr\bin\ssh.exe`。
+`deploy/ssh.mjs` 按「Git → Program Files → System32 → PATH」顺序试，判断依据是 `ssh -V` 真的报出版本号，而不是「文件存在」。
+
 ### ap nodes
 
 `ap node` 是「绕过编排器直连节点」，`ap nodes` 是「我到底连的是哪台、凭什么信它」——两件事，别混。
@@ -253,6 +301,7 @@ $ ap nodes
   pin         （未配置）
   监听        0.0.0.0:8800
   放行        127.0.0.1, ::1
+  ssh         （未配置，部署只能走执行口）
 ```
 
 配了清单之后（`$DSH_AGENT_HOME/nodes.json`）：
@@ -267,7 +316,8 @@ $ ap nodes
   CA          D:\src\.tmp-nodes-demo\certs\ca.pem
   pin         3f9a…c0503
   监听        0.0.0.0:8800
-  放行        100.79.62.10, 192.168.3.229
+  放行        100.64.0.10, 192.168.1.2
+  ssh         you@<mac-host>:22  私钥 C:\Users\you\.ssh\id_ed25519
   ! 没有令牌（GW_TOKEN 或 nodes.json 的 token_env 都没给）
 ```
 
@@ -286,7 +336,8 @@ $ ap nodes
       "token_env": "GW_TOKEN",
       "bind": "0.0.0.0",
       "port": 8800,
-      "allow": ["<control-plane-ip>"]
+      "allow": ["<control-plane-ip>"],
+      "ssh": { "host": "<mac-host>", "user": "you", "key": "C:/Users/you/.ssh/id_ed25519" }
     }
   }
 }
@@ -299,6 +350,54 @@ $ ap nodes
 - **`https` 却没 CA 也没 pin** 会警告：那种情况请求会以 `cert_untrusted` 失败，不是静默接受。
 
 `--json` 给脚本用（令牌打 `***`、CA 打 `<set>`）。`ap doctor` 的「节点地址」行读的是同一份结论，所以两处永远一致。
+
+### ap deploy check / push
+
+`ap deploy push` 把这份代码打包送到 Mac 节点并热切换。传输有两条路：**ssh**（优先）和**执行口**（HTTP 分段上传）。
+
+```bash
+ap deploy check              # 端到端检查（本机桥 → 节点 → 直连通道 → ssh → 协议）
+ap deploy push               # 默认 auto：配了 ssh 就先试 ssh，连不上退回执行口
+ap deploy push --ssh         # 只用 ssh；没配或连不上直接失败，不偷偷退回
+ap deploy push --http        # 只用执行口
+ap deploy push --check       # 推完顺手跑一遍 check
+ap deploy push --no-swap     # 只上传，不热切换
+```
+
+第一行就写明走了哪条通道、以及为什么：
+
+```text
+$ ap deploy push --check
+通道 ssh（nodes.json 配了 ssh，优先试它）
+PACKED   128 个文件 4211 KB
+UPLOADED app.tgz 182331 B sha256 6f1c… → /Users/you/AgentPlatform/staging
+UNPACKED → app/
+SWAP_OK  3.4s
+```
+
+auto 退回执行口时会把原因打出来（`ssh 连不上：Permission denied (publickey,password,keyboard-interactive)`）——
+「悄悄换了通道」比「换通道」本身更难查。
+
+清单里配 ssh（相对路径按清单所在目录解析）：
+
+```json
+"ssh": {
+  "host": "<mac-host>",
+  "user": "you",
+  "port": 22,
+  "key": "C:/Users/you/.ssh/id_ed25519",
+  "remoteShellKind": "posix"
+}
+```
+
+三件容易踩的：
+
+- 私钥有口令时 ssh 会等交互输入，在 CI 或 agent 会话里等于卡死。去掉口令（`ssh-keygen -p -f <key> -N ''`），或起 ssh-agent 并让 `SSH_AUTH_SOCK` 指过去。
+- `remoteShellKind: "cmd"` 是给「远端默认 shell 是 cmd.exe」的节点用的；此时远端命令里不能出现双引号——`deploy/ssh.mjs` 会直接报错，不去猜 cmd 的转义规则。
+- 走 ssh 时节点**本机**要有 `curl`（健康检查在远端跑：`curl -sS -m 8 http://127.0.0.1:8800/health`，TLS 时加 `-k`——那是存活判断，不是信任判断）。
+
+Windows 上 ssh 客户端要挑：系统自带的 `C:\Windows\System32\OpenSSH\ssh.exe` 实测任何参数都 exit 255、零输出；能用的那份是 `C:\Program Files\Git\usr\bin\ssh.exe`。
+`deploy/ssh.mjs` 按「Git → Program Files → System32 → PATH」顺序试，判断依据是 `ssh -V` 真的报出版本号，而不是「文件存在」。
 
 ### ap node
 
@@ -381,7 +480,7 @@ doctor: 全部通过
 ### ap test
 
 ```bash
-ap test                  # 跑 test:all 的全部 26 步，失败即停
+ap test                  # 跑 test:all 的全部 27 步，失败即停
 ap test console          # 只跑名字里含 console 的那一步（子串匹配）
 ap test lease
 ```
@@ -562,7 +661,16 @@ ap plans
 计划里每个任务用 `task_id`，不要写 `id`——schema 是 `additionalProperties: false`。
 内部台账按 id 索引，那是 `core/plan.mjs` 自己补的，不用你写。
 
-**`ap deploy push` 推不上去**
+**`ap deploy push` 说「没有 ssh 配置」**
 
-git 的 HTTPS 通道需要凭据。无 tty 环境（比如 agent 会话）里 `credential.helper=manager` 会直接失败，
-用 `GitHub CLI` 的 token 走一次 header 认证即可，详见部署文档。
+清单里没有 ssh 块。补上，或者显式加 `--http`。
+
+**`ap deploy push --ssh` 报 Permission denied**
+
+Mac 上没装你的公钥。`ssh-copy-id -i ~/.ssh/id_ed25519.pub you@<host>`，或手动追加进
+`~/.ssh/authorized_keys`（`chmod 700 ~/.ssh`、`chmod 600 ~/.ssh/authorized_keys`）。
+
+**往 GitHub 推代码时报 `could not read Username for 'https://github.com'`**
+
+这跟 `ap deploy push` 无关（那条不走 git）。git 的 HTTPS 通道需要凭据，无 tty 环境（比如 agent 会话）里
+`credential.helper=manager` 会直接失败，用 GitHub 的 token 走一次 header 认证即可，详见部署文档。

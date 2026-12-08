@@ -197,13 +197,13 @@ console.log(run.detail.progress, run.detail.critical_path);  // 统计来自控�
 ## 验证基线
 
 ```bash
-node protocol/check-boundaries.mjs   # 261 assertions
+node protocol/check-boundaries.mjs   # 447 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）
 ```
 
-共二十六项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十五项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
+共二十七项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十六项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
 
 ## 语言
 
@@ -219,11 +219,14 @@ node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）
 | 地址 · 令牌 · 放行 | `nodes.json`（默认 `$DSH_AGENT_HOME/nodes.json`） | 优先级：环境变量 `GW_URL`/`GW_TOKEN` > 清单条目 > 本机默认 `127.0.0.1:8800`。文件里只写 `token_env` 指到哪一枚令牌，别把令牌提交进仓库 |
 | 证书与 TLS 参数 | `core/tls.mjs` | 两个对外口（8800 API / 8767 直连）共用一份；`DSH_TLS_REQUIRE=1` 却没有证书时直接失败，不静默退成明文。8765 只绑 127.0.0.1，本机环回不加密（tailscale serve 在前终结 TLS） |
 | 证书从哪来 | `deploy/certs.mjs` | openssl 生成本地 CA + 叶子证书（SAN 自动收本机域名与地址），末尾打印两端要填的片段 |
+| 部署走哪条通道 | `deploy/ssh.mjs` + `nodes.json` 的 `ssh` 块 | 默认优先 ssh（节点进程崩了也能送代码上去），连不上才退回 8767 的 `/exec`，并打印为什么退。`--ssh` / `--http` 可强制 |
 
 ```bash
 node deploy/certs.mjs          # 生成到 $DSH_AGENT_HOME/certs
 node deploy/certs.mjs --check  # 读回 subject / SAN / 有效期 / sha256
-ap nodes                       # 现在实际连的是哪台、令牌来自哪、信哪张 CA
+ap nodes                       # 现在实际连的是哪台、令牌来自哪、信哪张 CA、ssh 连哪
+ap deploy push                 # 优先 ssh，连不上退回执行口（日志第一行写明哪条赢了）
+ap deploy push --check         # 只让节点预检新代码，不切换
 node deploy/check.mjs          # 传输加密时这一行会写 TLS
 ```
 
@@ -234,6 +237,7 @@ node deploy/check.mjs          # 传输加密时这一行会写 TLS
 - `suspect` 之后要不要升级为失败、要不要人工介入，目前由人看 `observe` 决定，没有自动策略。
 - Codex / Claude Code 尚未作为 runtime 接入，当前由 DSH 自身承担同等职责。
 - Windows 侧无开机自启（系统策略拒绝注册），靠 orchestrator 启动时 TCP 探测自愈拉起 LLM 桥。
+- `ap deploy push` 默认优先走 ssh，没配 ssh 才退回执行口。ssh 需要先把本机公钥装到节点的 `~/.ssh/authorized_keys`（`ap nodes` 会告诉你连哪、缺什么）；这不是「配好了就一定有」——没装公钥时退回执行口，日志里会写明为什么退。
 
 ## License
 

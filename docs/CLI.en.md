@@ -57,7 +57,7 @@ ap help                       # afterwards it works from any directory
 | `ap nodes` | Show which node you talk to, where the token and CA come from, who is allowed | `--json` |
 | `ap doctor` | Health check: node, directories, plans, ledgers, node, ports | none |
 | `ap deploy check` | End-to-end four-layer health check | `node deploy/check.mjs` |
-| `ap deploy push` | Packages, uploads and hot-swaps the Mac node | `node deploy/push-mac.mjs` |
+| `ap deploy push` | Packages, uploads and hot-swaps the Mac node (ssh first) | `node deploy/push-mac.mjs` |
 | `ap selfcheck [plan name]` | Runs every plan and checks the EXPECT table | `node orchestrator/selfcheck.mjs` |
 | `ap test [filter]` | Runs `test:all` (the same chain as CI) | `npm run test:all` |
 | `ap version` | Version, protocol version, node, repository path | none |
@@ -249,6 +249,56 @@ and the "console port" check in `ap doctor` uses the same copy — one question 
 
 For details see the "Web console" section of the README.
 
+### ap deploy check / push
+
+`ap deploy push` packages this code, sends it to the Mac node and hot-swaps it. There are two transports:
+**ssh** (preferred) and the **execution port** (chunked HTTP upload).
+
+```bash
+ap deploy check              # end-to-end check (local bridge -> node -> direct channel -> ssh -> protocol)
+ap deploy push               # default auto: try ssh when configured, fall back to the port
+ap deploy push --ssh         # ssh only; fail loudly when unset or unreachable
+ap deploy push --http        # execution port only
+ap deploy push --check       # run check after pushing
+ap deploy push --no-swap     # upload without hot-swapping
+```
+
+The first line says which transport was used, and why:
+
+```text
+$ ap deploy push --check
+通道 ssh（nodes.json 配了 ssh，优先试它）
+PACKED   128 个文件 4211 KB
+UPLOADED app.tgz 182331 B sha256 6f1c… → /Users/you/AgentPlatform/staging
+UNPACKED → app/
+SWAP_OK  3.4s
+```
+
+When auto falls back to the port it prints the reason (`ssh 连不上：Permission denied (publickey,password,keyboard-interactive)`) —
+a silent transport switch is harder to debug than the switch itself.
+
+Configure ssh in the manifest (relative paths resolve against its own directory):
+
+```json
+"ssh": {
+  "host": "<mac-host>",
+  "user": "you",
+  "port": 22,
+  "key": "C:/Users/you/.ssh/id_ed25519",
+  "remoteShellKind": "posix"
+}
+```
+
+Three things that bite:
+
+- A passphrase-protected key makes ssh wait for interactive input, which hangs a CI or agent session. Strip it (`ssh-keygen -p -f <key> -N ''`) or run an ssh-agent and point `SSH_AUTH_SOCK` at it.
+- `remoteShellKind: "cmd"` is for nodes whose default shell is cmd.exe; the remote command then may not contain a double quote — `deploy/ssh.mjs` fails instead of guessing cmd's escaping rules.
+- The node itself needs `curl` (the health probe runs remotely: `curl -sS -m 8 http://127.0.0.1:8800/health`, with `-k` under TLS — that is a liveness probe, not a trust decision).
+
+On Windows, pick the ssh client carefully: the built-in `C:\Windows\System32\OpenSSH\ssh.exe` exits 255 with no output for every argument;
+the working one is `C:\Program Files\Git\usr\bin\ssh.exe`. `deploy/ssh.mjs` tries Git -> Program Files -> System32 -> PATH,
+and accepts a candidate only when `ssh -V` actually prints a version, not merely when the file exists.
+
 ### ap nodes
 
 `ap node` bypasses the orchestrator to talk to a node directly; `ap nodes` answers "which node am I actually talking to, and why do I trust it". Two different questions.
@@ -263,6 +313,7 @@ $ ap nodes
   pin         （未配置）
   监听        0.0.0.0:8800
   放行        127.0.0.1, ::1
+  ssh         （未配置，部署只能走执行口）
 ```
 
 With a manifest in place (`$DSH_AGENT_HOME/nodes.json`):
@@ -277,7 +328,8 @@ $ ap nodes
   CA          D:\src\.tmp-nodes-demo\certs\ca.pem
   pin         3f9a…c0503
   监听        0.0.0.0:8800
-  放行        100.79.62.10, 192.168.3.229
+  放行        100.64.0.10, 192.168.1.2
+  ssh         you@<mac-host>:22  私钥 C:\Users\you\.ssh\id_ed25519
   ! 没有令牌（GW_TOKEN 或 nodes.json 的 token_env 都没给）
 ```
 
@@ -298,7 +350,8 @@ The manifest looks like this (relative paths resolve against its own directory, 
       "token_env": "GW_TOKEN",
       "bind": "0.0.0.0",
       "port": 8800,
-      "allow": ["<control-plane-ip>"]
+      "allow": ["<control-plane-ip>"],
+      "ssh": { "host": "<mac-host>", "user": "you", "key": "C:/Users/you/.ssh/id_ed25519" }
     }
   }
 }
@@ -311,6 +364,56 @@ Precedence is "environment variable > manifest entry > built-in default" (`127.0
 - **`https` with neither CA nor pin** warns: those requests will fail with `cert_untrusted` rather than silently being accepted.
 
 `--json` is for scripts (the token is masked as `***`, the CA as `<set>`). `ap doctor`'s "node address" row reads the same conclusion, so the two never disagree.
+
+### ap deploy check / push
+
+`ap deploy push` packages this code, sends it to the Mac node and hot-swaps it. There are two transports:
+**ssh** (preferred) and the **execution port** (chunked HTTP upload).
+
+```bash
+ap deploy check              # end-to-end check (local bridge -> node -> direct channel -> ssh -> protocol)
+ap deploy push               # default auto: try ssh when configured, fall back to the port
+ap deploy push --ssh         # ssh only; fail loudly when unset or unreachable
+ap deploy push --http        # execution port only
+ap deploy push --check       # run check after pushing
+ap deploy push --no-swap     # upload without hot-swapping
+```
+
+The first line says which transport was used, and why:
+
+```text
+$ ap deploy push --check
+通道 ssh（nodes.json 配了 ssh，优先试它）
+PACKED   128 个文件 4211 KB
+UPLOADED app.tgz 182331 B sha256 6f1c… → /Users/you/AgentPlatform/staging
+UNPACKED → app/
+SWAP_OK  3.4s
+```
+
+When auto falls back to the port it prints the reason (`ssh 连不上：Permission denied (publickey,password,keyboard-interactive)`) —
+a silent transport switch is harder to debug than the switch itself.
+
+Configure ssh in the manifest (relative paths resolve against its own directory):
+
+```json
+"ssh": {
+  "host": "<mac-host>",
+  "user": "you",
+  "port": 22,
+  "key": "C:/Users/you/.ssh/id_ed25519",
+  "remoteShellKind": "posix"
+}
+```
+
+Three things that bite:
+
+- A passphrase-protected key makes ssh wait for interactive input, which hangs a CI or agent session. Strip it (`ssh-keygen -p -f <key> -N ''`) or run an ssh-agent and point `SSH_AUTH_SOCK` at it.
+- `remoteShellKind: "cmd"` is for nodes whose default shell is cmd.exe; the remote command then may not contain a double quote — `deploy/ssh.mjs` fails instead of guessing cmd's escaping rules.
+- The node itself needs `curl` (the health probe runs remotely: `curl -sS -m 8 http://127.0.0.1:8800/health`, with `-k` under TLS — that is a liveness probe, not a trust decision).
+
+On Windows, pick the ssh client carefully: the built-in `C:\Windows\System32\OpenSSH\ssh.exe` exits 255 with no output for every argument;
+the working one is `C:\Program Files\Git\usr\bin\ssh.exe`. `deploy/ssh.mjs` tries Git -> Program Files -> System32 -> PATH,
+and accepts a candidate only when `ssh -V` actually prints a version, not merely when the file exists.
 
 ### ap node
 
@@ -393,7 +496,7 @@ An occupied port is printed together with the occupant (`core/ports.mjs`), so yo
 ### ap test
 
 ```bash
-ap test                  # run all 26 steps of test:all, stopping at the first failure
+ap test                  # run all 27 steps of test:all, stopping at the first failure
 ap test console          # run only the step whose name contains console (substring match)
 ap test lease
 ```
@@ -575,7 +678,16 @@ Run as usual. That is exactly why `ap doctor` marks it as a reminder rather than
 Every task in a plan uses `task_id`; do not write `id` — the schema is `additionalProperties: false`.
 The internal ledger indexes by id, and that is filled in by `core/plan.mjs` itself; you do not write it.
 
-**`ap deploy push` will not push**
+**`ap deploy push` says "no ssh config"**
 
-git's HTTPS channel needs credentials. In a tty-less environment (an agent session, for example) `credential.helper=manager` fails outright;
-authenticate once with the `GitHub CLI` token via a header, see the deployment documentation for details.
+The manifest has no ssh block. Add one, or pass `--http` explicitly.
+
+**`ap deploy push --ssh` reports Permission denied**
+
+Your public key is not on the Mac. Run `ssh-copy-id -i ~/.ssh/id_ed25519.pub you@<host>`, or append it to
+`~/.ssh/authorized_keys` by hand (`chmod 700 ~/.ssh`, `chmod 600 ~/.ssh/authorized_keys`).
+
+**Pushing code to GitHub fails with `could not read Username for 'https://github.com'`**
+
+Unrelated to `ap deploy push` (that path does not use git). git over HTTPS needs credentials, and with no tty
+(an agent session, say) `credential.helper=manager` fails outright — run one command with a GitHub token in a header instead.

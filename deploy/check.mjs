@@ -125,6 +125,24 @@ if (h.tls && h.tls.enabled) line(true, t("传输加密", "transport encryption")
 else console.log("INFO " + t("传输加密", "transport encryption").padEnd(28) + t("明文 http（加密：node deploy/certs.mjs 然后给节点设 DSH_TLS_CERT/DSH_TLS_KEY）", "plain http (encrypt: node deploy/certs.mjs, then set DSH_TLS_CERT/DSH_TLS_KEY on the node)"));
 if (!GW_TOKEN) line(false, t("节点令牌", "node token"), t("没有令牌：设 GW_TOKEN，或写进 nodes.json 的 token_env", "no token: set GW_TOKEN, or point nodes.json token_env at one"));
 
+/**
+ * 2.5) ssh 通道：部署的第二条路。它不是「必须通」——没装公钥时部署会退回执行口，
+ * 那是设计好的降级，不是故障。这里只是把「这条备胎现在能用吗」摆出来，
+ * 因为真到节点崩了才去发现它没配，就太晚了。
+ */
+if (CONF.ssh) {
+  try {
+    const ssh = await import("./ssh.mjs");
+    const found = await ssh.findSsh(CONF.ssh.bin);
+    const reach = await ssh.reachable(Object.assign({}, CONF.ssh, { bin: found.bin }));
+    line(reach.ok, t("ssh 部署通道", "ssh deploy channel"), ssh.target(CONF.ssh) + " · " + found.version + (reach.ok ? " · " + reach.ms + "ms" : " · " + (reach.stderr || "exit " + reach.code)));
+  } catch (e) {
+    line(false, t("ssh 部署通道", "ssh deploy channel"), String(e.message || e).slice(0, 120));
+  }
+} else {
+  console.log("INFO " + t("ssh 部署通道", "ssh deploy channel").padEnd(28) + t("未配置（部署只走执行口；节点崩了就送不上代码）", "unset (deploys use the port only; if the node dies there is no way in)"));
+}
+
 // 3) 直连通道（可选，但控制面默认走它）
 const wire = await req(WIRE + "/ping");
 line(wire.status === 200, t("直连通道 /ping", "direct channel /ping"), wire.body.slice(0, 60));
