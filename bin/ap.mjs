@@ -466,9 +466,12 @@ async function cmdDoctor(argv) {
         if (!found) bad.push(t(name + ' 未安装', name + ' not installed'));
         else if (lack.length) warn.push(name + t(' 缺 ', ' missing ') + lack.join(','));
       }
+      // 声明了却没装 = 这台机器跑不了这个 runtime，但内置运行时照常能用 ——
+      // 所以这里只 warn。真要跑时节点会直接失败并报 cli_agent_not_installed，
+      // 不会静默退回别的运行时。
       add(
         t('适配器', 'adapters'),
-        bad.length ? 'fail' : warn.length ? 'warn' : 'ok',
+        bad.length || warn.length ? 'warn' : 'ok',
         names.length + t(' 个 · ', ' · ') + names.join(', ') + (bad.length ? ' · ' + bad.join(', ') : '') + (warn.length ? ' · ' + warn.join(' · ') : ''),
       );
     }

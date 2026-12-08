@@ -15,7 +15,7 @@
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LANGS, getLang, normalizeLang, pickLang, setLang, stripLangArgs, t } from '../i18n.mjs';
 
@@ -182,10 +182,15 @@ for (const f of FILES) {
 }
 
 // ── C. 端到端：ap --lang en 一个汉字都不许有 ──────────────
+// doctor 在干净检出里可能因为「找不到节点 / 端口被占」之类返回非 0 —— 那和语言无关。
+// 这里钉的是「英文模式下没有一个汉字」，所以只看输出，不把退出码当断言。
 function apEn(args) {
-  return execFileSync(process.execPath, [path.join(REPO, 'bin', 'ap.mjs'), '--lang', 'en', ...args], {
-    cwd: REPO, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'],
+  const r = spawnSync(process.execPath, [path.join(REPO, 'bin', 'ap.mjs'), '--lang', 'en', ...args], {
+    cwd: REPO, encoding: 'utf8', timeout: 120000,
   });
+  const out = (r.stdout || '') + (r.stderr || '');
+  assert.ok(out.trim().length > 0, 'ap --lang en ' + args.join(' ') + ' 没有输出');
+  return out;
 }
 
 for (const [name, args] of [

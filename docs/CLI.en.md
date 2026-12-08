@@ -443,7 +443,7 @@ An unreachable node is only a reminder: local plans (`local_*`) still run as usu
 
 The "agents" row checks `agents.json`: an invalid declaration table, or a `patch` pointing at a nonexistent file, is a `✗` (dispatch would be guaranteed to fail);
 a `profile` that does not exist on this machine is only a `!` — this machine may only run local tasks, and the remote node verifies things for itself.
-The "adapters" row checks `cli-agents.json`: nothing declared is `✓` (built-in runtimes only); declared but the binary cannot be found is `✗`;
+The "adapters" row checks `cli-agents.json`: nothing declared is `✓` (built-in runtimes only); declared but the binary cannot be found is `!` (only the built-in runtimes work here — actually using that runtime fails hard with `cli_agent_not_installed`);
 installed but missing an environment variable it declares (say codex's `FREELLMAPI_API_KEY`) is only a `!` — that is this machine's environment, not a config error.
 
 An occupied port is printed together with the occupant (`core/ports.mjs`), so you no longer have to dig through `netstat` yourself.
