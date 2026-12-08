@@ -76,6 +76,15 @@ export function validateValue(schema, value, parts = [], errors = []) {
   if (schema.$ref) return validateValue(resolveRef(schema.$ref), value, parts, errors);
 
   const at = pointer(parts);
+  // anyOf 是「几种合法形状之一」，不是「全部都要满足」。命中任一支即通过；
+  // 全都不中只报一条——把每个分支的报错都堆出来，读起来像三倍的错误。
+  if (Array.isArray(schema.anyOf)) {
+    const pass = schema.anyOf.some((sub) => validateValue(sub, value, parts, []).length === 0);
+    if (!pass) {
+      errors.push({ path: at, code: "anyOf", message: "must match one of " + JSON.stringify(schema.anyOf) });
+      return errors;
+    }
+  }
   if (schema.type && TYPE_CHECKS[schema.type] && !TYPE_CHECKS[schema.type](value)) {
     errors.push({ path: at, code: "type", message: "expected " + schema.type });
     return errors; // 类型不对，后续约束无意义

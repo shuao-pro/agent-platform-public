@@ -264,6 +264,33 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 
 指纹校验有个容易踩的坑：`checkPin` 只在 `socket.authorized !== false` 时执行。只配 pin 不配 CA 的请求会先因证书不受信而失败，此时若还去比指纹，就会把「不信这张证书」误报成「证书缺失」。
 
+## 1.72 外部 CLI 助手归谁
+
+回答的是「Codex / Claude Code 这类 CLI 怎么接进来」。答案是**声明表 + 一个 runner**：差异只许进
+`cli-agents.json`，共同的坑只解决一次。
+
+| 谁 | 只做什么 | 不许做什么 |
+|----|---------|-----------|
+| `cli-agents.json`（L4 数据） | 声明每个 CLI：怎么拼参数、提示词走 argv 还是 stdin、输出怎么取、缺哪个环境变量、默认权限档 | 不写逻辑；不含令牌；不描述编排（那是计划的事） |
+| `core/cli-agents.mjs`（L4） | 校验声明表、找可执行文件（按 PATHEXT 展开）、展开占位符与可选组、起进程、超时/取消、按 `output` 取正文与错误、熔成与 `runtime-shell`/`runtime-acp` 同样的返回形状 | 不认某个 CLI 的专有语义；不判断任务成败（那是编排器与验收） |
+| `orchestrator/orchestrator.mjs` / `nodes/mac/agent.mjs` | 看到 `cli:<name>` 就调 runner，**两端同一句** | 不写 `spawn codex` 这类分支（R38） |
+
+三条硬约定：
+
+1. **名字即运行时。** 计划里写 `"runtime": "cli:codex"`，不用在 schema 的 enum 里为每个 CLI 加一项
+   ——`task.schema.json` 的 `runtime` 从 enum 改成 `anyOf: [enum, 正则 ^cli:[a-z][a-z0-9_]{1,31}$]`。
+   拼错的名字在装载层当场被拒（`stage: 'runtime'`），而不是跑到节点报 `unknown runtime`。
+2. **一个 CLI 的开关名是它的方言，不该逼 runner 认识。** `{sandbox}`、`{permission_mode}` 这类占位符
+   由 `defaults` 声明即可用。最初的实现只认四个内置占位符，于是整张表装载失败——一个数据文件里的
+   新键，把 loader 变成了代码改动，这正是要避免的。
+3. **CLI 助手不走 `agents.json`。** 它没有 profile，再叠一层 dsh 会话等于自欺：`_agent = null`，
+   台账 `agent_profile` 为空，输出行显示 `agent=-`。权限边界仍然存在，但落点不同——codex 的 `-s`、
+   claude 的 `--permission-mode` 来自 `defaults`，且声明表里**不许**出现「跳过全部确认」的开关（R39）。
+
+两条容易忽略的取舍：**默认在本机跑**（二进制装在控制面），只有显式 `affinity: "mac"` 才下发节点
+——「这台机器上有 codex」和「这个任务该在那台机器上跑」是两件事。**CLI 自己说没干成就算失败**：
+`turn.failed` / `is_error` 即使退出码为 0 也判失败，它比退出码更接近事实。
+
 ## 1.5 `core/` 是什么层
 
 `core/` 不是第七层，它是**跨层复用的实现底座**：任何一层都可以 import，但它自己不承载业务判断。
@@ -347,7 +374,7 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 
 ## 6. 边界如何被验证
 
-`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 36 条规则编译成 463 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
+`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 38 条规则编译成 492 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
 
 | 规则 | 断言内容 |
 |------|---------|
@@ -384,13 +411,15 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 | R35 | mac 侧脚本是 zsh，不许用 `path` 当局部变量名：zsh 里 `path` 与 `PATH` 是同一个东西，赋成 `/health` 会让函数里的 `curl` 与 `sleep` 全部「找不到」（bash 里同样的代码是对的，本机测不出来） |
 | R36 | 重跑 `install.sh` 不许把放行名单悄悄收回本机：白名单按「环境变量 > 已装 plist 现值 > 本机回环」解析并打印来源。否则「昨天能连、今天突然 403」会被当成故障去查网络，而实际是重装改的 |
 | R37 | mac 侧脚本是 zsh，默认不做单词切分：不许用「变量非空才展开」把多个参数一次拼出来（那是 bash 习惯）。`${DSH_TLS_SAN:+--san "$DSH_TLS_SAN"}` 在 zsh 里整串变成一个参数，`certs.mjs` 报「未知选项 --san DNS:...」——看起来像参数解析坏了，实际是 shell 差异 |
+| R38 | 外部 CLI 助手只许有一份实现：编排器、节点、`ap`、启动脚本与 `deploy/` 都不得自己 `spawn codex` / `claude`（超时、取消、输出截断、Windows `.cmd` shim 各写一遍，三份里必然有两份是错的） |
+| R39 | CLI 助手不许绕开权限边界：声明表与 runner 里不得出现 `dangerously-skip-permissions`、`bypassPermissions`、`--yolo` 这类开关（那等于把只读评审变成全权） |
 
 R4 曾经写成 absent（「不得内联四分类名单」），结果语义层自己也被判违规——**规则也要检查自洽性**，已改为 present。
 
 ## 7. 扩展动作（照这个顺序做就不会破坏边界）
 
 - **加一台执行节点**：Mac 上复制 `~/AgentPlatform/app`（含 `core/` 与 `protocol/`）→ 改 `DSH_NODE_ID` 与监听端口 → L1 台账加节点地址 → **不动 L0/L2**。节点不含路由逻辑，所以能横向加。
-- **换 runtime**（比如接 Codex）：写一个新的 L4 适配器（`nodes/*/runtime-*.mjs`），实现「spawn→握手→prompt→收流→取消→销毁」；L1 的验收与重试逻辑不变。
+- **换 runtime**：写一个新的 L4 适配器（`nodes/*/runtime-*.mjs`），实现「spawn→握手→prompt→收流→取消→销毁」；L1 的验收与重试逻辑不变。若对方是个命令行程序（Codex、Claude Code 这类），**不要写第六个适配器**——在 `cli-agents.json` 加一项，计划里写 `runtime: "cli:<name>"`；只有它「不是起一个进程」时才回来写适配器。
 - **加一个助手**：在 `agents.json` 里加一项（profile + 可选的权限叠层 + capabilities），需要自动分派就在 `rules` 里加一条正则；**不动控制面与节点**。叠层里若写 `defaultPreset`，同一个文件必须把那个 preset 定义出来（`core/test/agents.mjs` 会查）。
 - **加字段**：改 `schemas/*.json` + 双端 `semantic` 镜像 + 加 corpus 用例 → `parity.mjs` 必须仍全绿 → 再动 L1/L3。
 - **加状态**：只改 `semantics.json` 的 status 表与 `canTransition`，其他层从语义层读，不得硬编码枚举。

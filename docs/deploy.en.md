@@ -315,7 +315,7 @@ rm -rf ~/AgentPlatform        # delete the data along with it
 
 ```
 ~/AgentPlatform/
-  app/        installation package: core/ · nodes/ · protocol/ · package.json (replaced wholesale on upgrade)
+  app/        installation package: core/ · nodes/ · protocol/ · deploy/profiles/ · cli-agents.json · package.json (replaced wholesale on upgrade)
   state/      agent.db (node:sqlite ledger: tasks / events / artifacts)
   logs/       agent.log · agent.err.log · llmbridge.log · llmbridge.err.log
   workspaces/ task working directories (the plan's cwd)
@@ -332,6 +332,14 @@ Two launchd services (`~/Library/LaunchAgents/local.dsh.*.plist`, all with `RunA
 
 > The four Python services of v1 (gateway / wirecmd / cmdserver / llmbridge) have been merged into the single process `agent.mjs`:
 > the three listening ports share one ledger and one worker pool, so cancellation and recovery no longer need cross-process coordination. `install.sh` cleans up the old plists automatically.
+
+Two things in `app/` are easy to miss: `deploy/profiles/` (permission overlays such as the read-only reviewer)
+and `cli-agents.json` (the declaration table for external CLI agents). If the first is missing the symptom is
+`422 agent_patch_missing`; if the second is missing, a plan writing `runtime: "cli:codex"` comes back as
+`unknown runtime` — both look like "the control plane has it, the node says it does not".
+A CLI agent must also be **installed on the machine that runs it**: local by default, so `affinity: "mac"`
+means installing codex / claude on the Mac and putting the variables it needs (such as codex's
+`FREELLMAPI_API_KEY`) into the plist's `EnvironmentVariables`.
 
 ## The Direct Cable
 
@@ -404,8 +412,11 @@ This should hold both before and after a change:
 node orchestrator/selfcheck.mjs         # 9/9 plans match expectation
 node orchestrator/test/verifying.mjs    # 8 assertions hold (verification-state regression)
 node nodes/mac/test/lease.mjs           # 10 assertions hold (leases and registry)
-node orchestrator/test/lease.mjs        # 15 assertions hold (three-way unreachable classification)
+node orchestrator/test/lease.mjs        # 27 assertions hold (three-way unreachable classification + escalation ladder)
 node orchestrator/test/lease-e2e.mjs    # 6 assertions hold (end to end: submitted only once)
+node orchestrator/test/suspect-policy-e2e.mjs # 14 assertions hold (four loss-of-contact scenarios: forgotten / within budget / cannot cancel / already finished)
+node core/test/cli-agents.mjs           # 19/19 assertions passed (table validation, placeholders, output parsing, timeout)
+node orchestrator/test/cli-agents-e2e.mjs # 6 assertions hold (cli:<name> really runs, including undeclared and failing)
 node core/test/sse.mjs                  # 11 assertions hold (event frames)
 node nodes/mac/test/events.mjs          # 7 assertions hold (database write and push stay consistent)
 node orchestrator/test/events-connect.mjs # 5 assertions hold (dedupe / reconnect / degradation)
@@ -415,7 +426,7 @@ node orchestrator/validate-plans.mjs    # 13/13 valid + 1/1 negative samples rej
 node bin/test/start.mjs               # 12 assertions hold (one-click start: port fallback / ready / signals)
 node sdk/test/sdk.mjs                  # 13 assertions hold (SDK: runs a real plan, error shapes, artifacts)
 node sdk/test/mcp.mjs                  # 10 assertions hold (MCP: stdout frames only, tools are a projection)
-node protocol/check-boundaries.mjs      # 104 assertions hold / 0 violation
+node protocol/check-boundaries.mjs      # 492 assertions hold / 0 violation
 node protocol/test/parity.mjs           # 32/32 identical across JS and Python
 node deploy/check.mjs                   # 8/8 PASS
 ```

@@ -28,6 +28,7 @@ import { parse as parseProto, classifyError, backoffMs as protoBackoff, semantic
 import { runLocalAcp } from '../nodes/win/local-dsh.mjs';
 import { createWorktree } from '../core/worktree.mjs';
 import { loadRegistry, selectAgent, usesAgent } from '../core/agents.mjs';
+import { loadCliAgents, runCliAgent, isCliRuntime, cliAgentName } from '../core/cli-agents.mjs';
 import { connectEvents } from './events.mjs';
 import { assessContact, describeSuspect, decideSuspect, describePolicy, SUSPECT_AFTER_MS, SUSPECT_POLICY } from './lease.mjs';
 
@@ -79,6 +80,15 @@ const retryOnValidation = plan.retry_on_validation === true;
 // 这个取舍必须由写计划的人显式做出来，不能由控制面替他决定。
 const retryOnSuspectPlan = plan.retry_on_suspect === true;
 
+// CLI agent（cli:<name>）在两端都能跑：本机和节点上装没装是这个声明表的事。
+// 这里读一次，之后「本机还是远端」的判断都用同一份。
+let cliRegistry = { agents: {} };
+try {
+  cliRegistry = loadCliAgents();
+} catch (err) {
+  fail('cli agents: ' + String((err && err.message) || err));
+}
+
 // route:"auto" 在派发前一次性解析，之后 status/debug 看到的都是同一个答案。
 for (const t of tasks) {
   const d = routeTask(t);
@@ -95,6 +105,13 @@ try {
   for (const t of tasks) {
     // shell 任务不起 dsh 会话，没有「助手」可言；给它记一个 coder 只会让台账说谎
     // （看起来像跑过 ACP，实际是 cmd.exe）。
+    if (isCliRuntime(runtimeOf(t))) {
+      // CLI agent 的「助手」就是那个 runtime 自己（cli:codex 就是 codex），
+      // 再套一层 dsh profile 等于要它用另一个模型去想，纯属自欺。
+      t._agent = null;
+      t._agent_reason = 'cli runtime (' + runtimeOf(t) + ')';
+      continue;
+    }
     if (!usesAgent(runtimeOf(t))) {
       t._agent = null;
       t._agent_reason = 'shell runtime (no agent)';
@@ -254,7 +271,19 @@ async function dispatchLocal(task) {
     }
 
     let outcome;
-    if (rt === 'local_shell') {
+    if (isCliRuntime(rt)) {
+      // CLI agent 的输出形状与 ACP / shell 一致：上层不需要知道是谁跑的。
+      outcome = await runCliAgent({
+        name: cliAgentName(rt),
+        prompt: task.prompt,
+        cwd: localCwd(task, workCwd),
+        model: task.model,
+        timeoutS: task.timeout_s,
+        registry: cliRegistry,
+        onEvent: (type, extra) => log(type + ' ' + task.id + (extra && extra.code !== undefined ? ' code=' + extra.code : '')),
+      });
+      if (outcome.meta && outcome.meta.bin) log('cli ' + task.id + ' -> ' + outcome.meta.agent + ' (' + outcome.meta.bin + ')');
+    } else if (rt === 'local_shell') {
       outcome = await runLocalShell({ ...task, cwd: workCwd });
     } else {
       outcome = await runLocalAcp({
@@ -286,6 +315,26 @@ async function dispatchLocal(task) {
     save();
     log('local-dispatch-failed ' + task.id + ': ' + s.error.slice(0, 160));
   }
+}
+
+/**
+ * 本机运行时的默认工作目录。
+ *
+ * runtime/build 是产物目录、被 gitignore 掉：干净检出（CI、新机器）里并不存在，
+ * 而 spawn/execSync 的 cwd 不存在时报的是「找不到可执行文件 ENOENT」——
+ * 缺的是目录，不是程序。只有「我们自己挑的默认目录」才替他建；用户显式写的 cwd
+ * 必须如实报错，不能替他猜。
+ */
+function localCwd(task, workCwd) {
+  const dir = workCwd || BUILD_DIR;
+  if (!task.cwd) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch {
+      /* 建不出来就让 spawn 报它自己的错 */
+    }
+  }
+  return dir;
 }
 
 /** local_shell 是 cmd.exe 语法，不走 bash。 */
@@ -397,8 +446,19 @@ async function dispatchRemote(task) {
   }
 }
 
+/**
+ * CLI agent 的落点：默认在本机跑（二进制在控制面上），但计划显式说 affinity=mac
+ * 就下发给节点——节点侧装的是同一份适配层与同一张声明表（部署脚本会带过去），
+ * 「谁执行」与「用哪个适配器」是两件正交的事。
+ */
+function isLocalTask(task) {
+  const rt = runtimeOf(task);
+  if (isLocalRuntime(rt)) return true;
+  return isCliRuntime(rt) && task.affinity !== 'mac';
+}
+
 async function dispatch(task) {
-  return isLocalRuntime(runtimeOf(task)) ? dispatchLocal(task) : dispatchRemote(task);
+  return isLocalTask(task) ? dispatchLocal(task) : dispatchRemote(task);
 }
 
 /**
@@ -783,7 +843,8 @@ async function rehydrate() {
 async function run() {
   log('plan ' + planId + ': ' + tasks.length + ' tasks, max_concurrency ' + maxConcurrency);
   await rehydrate();
-  if (tasks.some((t) => isLocalRuntime(runtimeOf(t)))) log('llm bridge: ' + (await ensureBridge()));
+  const needsBridge = tasks.some((t) => isLocalRuntime(runtimeOf(t)) && runtimeOf(t) !== 'local_shell');
+  if (needsBridge) log('llm bridge: ' + (await ensureBridge()));
   const deadline = Date.now() + (plan.max_runtime_s || 2400) * 1000;
 
   // 订阅节点事件：任务跑完立刻知道，不必等下一次轮询。

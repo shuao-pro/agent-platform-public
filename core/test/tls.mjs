@@ -239,7 +239,7 @@ try {
     '环境变量盖得住清单（临时指向另一台机器不必改文件）', envWins.url);
 
   const risky = withEnv({ DSH_NODES_FILE: nodesFile, GW_NODE: 'other', GW_TOKEN: undefined, WIRE_URL: undefined }, () => controlNode());
-  ok(risky.tokenSource === 'nodes.json' && risky.warnings.some((w) => /直接写了 token/.test(w)),
+  ok(risky.tokenSource === 'nodes.json' && risky.warnings.some((w) => /writes token directly/.test(w)),
     '文件里直接写 token 能跑，但要警告', risky.warnings.join(' | '));
 
   const noCa = withEnv({ DSH_NODES_FILE: path.join(tmp, 'absent.json'), GW_URL: 'https://nope.local:8800', GW_TOKEN: 'x', GW_CA: undefined, GW_INSECURE: undefined }, () => controlNode());

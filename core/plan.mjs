@@ -7,6 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadCliAgents, isCliRuntime, cliAgentName } from './cli-agents.mjs';
 
 // 路由词表：出现即计一票，谁票多去哪边，打平留本地（少一跳）。
 export const MAC_MARKERS = [
@@ -105,6 +106,9 @@ export function checkGraph(tasks) {
  * 返回 { runtime, reason }，reason 会打印出来，方便追问为什么去了那台机器。
  */
 export function routeTask(task) {
+  // 显式写了 CLI agent 就是显式：affinity 说的是「去哪台机器」，而 cli:xxx 说的是
+  // 「用哪个适配器」。让 affinity 覆盖它等于把计划里明写的运行时静默换掉。
+  if (isCliRuntime(task.runtime)) return { runtime: task.runtime, reason: 'explicit cli agent in plan' };
   if (task.affinity === 'mac') return { runtime: 'dsh_next', reason: 'plan declares affinity=mac' };
   if (task.affinity === 'windows') return { runtime: 'local_dsh', reason: 'plan declares affinity=windows' };
   if (task.runtime && task.runtime !== 'auto') return { runtime: task.runtime, reason: 'explicit runtime in plan' };
@@ -118,6 +122,37 @@ export function routeTask(task) {
 
 export function isLocalRuntime(rt) {
   return LOCAL_RUNTIMES.has(rt);
+}
+
+/**
+ * runtime 是声明表里的名字，schema 只能保证它是 "cli:<小写名>" 的形状。
+ * 名字有没有被声明过，只有装载层看得见（cli-agents.json 是数据，不是代码）。
+ * 放在装载层而不是派发前：拼错的 runtime 应该在「计划能不能运行」这一步就被拒，
+ * 而不是跑到一半把一个任务烧成 cli_agent_not_installed。
+ */
+export function checkRuntimes(tasks, registry) {
+  const asked = (tasks || []).filter((t) => isCliRuntime(t && t.runtime));
+  if (!asked.length) return [];
+  let reg = registry;
+  if (!reg) {
+    // 声明表本身坏了（JSON 写坏、占位符拼错）也是「计划不能跑」的一种，
+    // 必须变成一条装载错误，而不是在 loadPlan 里抛栈。
+    try {
+      reg = loadCliAgents();
+    } catch (err) {
+      return [{ path: '/runtime', message: 'cli agents: ' + String((err && err.message) || err) }];
+    }
+  }
+  const known = new Set(Object.keys((reg && reg.agents) || {}));
+  const errors = [];
+  for (const [i, t] of asked.entries()) {
+    const idx = (tasks || []).indexOf(t);
+    const name = cliAgentName(t.runtime);
+    if (known.has(name)) continue;
+    const where = known.size ? [...known].join(', ') : 'none — cli-agents.json is missing or empty';
+    errors.push({ path: '/tasks/' + idx + '/runtime', message: 'unknown cli agent "' + name + '" (declared: ' + where + ')' });
+  }
+  return errors;
 }
 
 /** 纯图逻辑：依赖全 completed 且不在退避等待中，才算就绪。 */
@@ -269,6 +304,10 @@ export function checkPlanDoc(doc, opts = {}) {
       errors: [{ path: '/tasks', message: String((err && err.message) || err) }], warnings, degraded: !!res.degraded,
     };
   }
+  const rtErrors = checkRuntimes(tasks, opts.registry);
+  if (rtErrors.length) {
+    return { ok: false, stage: 'runtime', plan, tasks, errors: rtErrors, warnings, degraded: !!res.degraded };
+  }
   return { ok: true, stage: 'ok', plan, tasks, errors: [], warnings, degraded: !!res.degraded };
 }
 
@@ -305,7 +344,7 @@ export function loadPlan(file, opts = {}) {
       errors: [{ path: '/', message: String((err && err.message) || err) }], warnings: [],
     };
   }
-  const res = checkPlanDoc(doc, { parse });
+  const res = checkPlanDoc(doc, { parse, registry: opts.registry });
   const warnings = res.warnings;
   if (!res.ok) {
     return { ok: false, stage: res.stage, id: idOf(res.plan || doc), file, doc, plan: res.plan, tasks: res.tasks, errors: res.errors, warnings };

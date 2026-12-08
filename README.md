@@ -154,6 +154,7 @@ console.log(run.detail.progress, run.detail.critical_path);  // 统计来自控�
 | `local_dsh` | Windows | 本机 DSH 智能体（ACP） |
 | `shell` | Mac | 远端命令（zsh -lc） |
 | `dsh_next` | Mac | 远端 DSH 智能体（ACP） |
+| `cli:<name>` | 任一端 | 外部 CLI 助手（codex / claude / 声明表里的任意一个） |
 
 路由是纯函数并打印理由：显式 `affinity` → 显式 `runtime` → 平台关键词计数 → 打平留 Windows（少一跳）。
 
@@ -178,6 +179,32 @@ console.log(run.detail.progress, run.detail.critical_path);  // 统计来自控�
 - 配置错立刻失败：profile 不存在、patch 不存在、patch 里声明的 preset 没生效（`profile_not_activated`），都在发 prompt 之前失败，绝不退回默认的全权会话。
 - 看当前分配：`node bin/ap.mjs agents`，加 `--plan verifying-e2e` 看某个计划里每个任务会派给谁。
 
+### 外部 CLI 助手：`cli-agents.json`
+
+上一节管的是 **DSH 会话**。Codex、Claude Code 这类「给一个提示词就干活」的命令行 agent 是另一套：它们自己就是执行体，没有 profile 可叠。所以走一张声明表：
+
+```json
+{
+  "agents": {
+    "codex": {
+      "bin": ["codex"],
+      "args": ["exec", "--json", "-o", "{last_message}", "-", "--skip-git-repo-check", "-s", "{sandbox}"],
+      "optional": [{ "when": "model", "args": ["-m", "{model}"] }],
+      "prompt": "stdin",
+      "env_required": ["FREELLMAPI_API_KEY"],
+      "defaults": { "sandbox": "workspace-write" },
+      "output": { "kind": "jsonl", "text_file": "last_message", "session_path": "thread_id" }
+    }
+  }
+}
+```
+
+- 计划里写 `"runtime": "cli:codex"`（或 `cli:claude`）。名字同时就是 runtime，不需要改代码再加枚举值。
+- **怎么起进程是数据，怎么跑进程只有一份**：超时、取消、输出截断、Windows 的 `.cmd` shim、登录 shell 看不见 `~/.local/bin` —— 这些坑在 `core/cli-agents.mjs` 里各解一次，加一个新助手只是加一段 JSON。
+- 权限边界照样在配置里：codex 的 `-s`、claude 的 `--permission-mode` 都从 `defaults` 来，**不存在**「跳过确认」这类开关（R39 断言守着）。
+- 缺环境变量、二进制没装、CLI 自己报 `turn.failed` —— 一律当场失败并说清缺什么；`ap doctor` 会单独打一行 `适配器`。
+- 落点：默认在本机跑（二进制在控制面上）；计划显式 `affinity: "mac"` 才下发节点。
+
 ## 计划长什么样
 
 ```json
@@ -197,13 +224,13 @@ console.log(run.detail.progress, run.detail.critical_path);  // 统计来自控�
 ## 验证基线
 
 ```bash
-node protocol/check-boundaries.mjs   # 463 assertions
+node protocol/check-boundaries.mjs   # 492 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）
 ```
 
-共二十八项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十七项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
+共三十项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十九项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
 
 ## 语言
 

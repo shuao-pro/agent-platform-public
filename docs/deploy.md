@@ -315,7 +315,7 @@ rm -rf ~/AgentPlatform        # 连数据一起删
 
 ```
 ~/AgentPlatform/
-  app/        安装包：core/ · nodes/ · protocol/ · package.json（升级时整体替换）
+  app/        安装包：core/ · nodes/ · protocol/ · deploy/profiles/ · cli-agents.json · package.json（升级时整体替换）
   state/      agent.db（node:sqlite 台账：tasks / events / artifacts）
   logs/       agent.log · agent.err.log · llmbridge.log · llmbridge.err.log
   workspaces/ 任务工作目录（计划的 cwd）
@@ -332,6 +332,12 @@ rm -rf ~/AgentPlatform        # 连数据一起删
 
 > v1 的四个 Python 服务（gateway / wirecmd / cmdserver / llmbridge）已合并成 `agent.mjs` 一个进程：
 > 三个监听口共享同一个台账、同一组 worker，取消与恢复不再需要跨进程协调。`install.sh` 会自动清理旧 plist。
+
+`app/` 里有两样东西容易被忽略：`deploy/profiles/`（只读评审那类权限叠层）与 `cli-agents.json`
+（外部 CLI 助手的声明表）。前者漏拷的表现是 `422 agent_patch_missing`，后者漏拷的表现是计划里写
+`runtime: "cli:codex"` 被节点回 `unknown runtime`——两种都是「控制面明明有，节点说没有」。
+另外 CLI 助手要**在跑它的那台机器上装好**：默认在本机跑，写了 `affinity: "mac"` 就得在 Mac 上装
+codex / claude，并在 plist 的 `EnvironmentVariables` 里给它需要的变量（如 codex 的 `FREELLMAPI_API_KEY`）。
 
 ## 直连网线
 
@@ -407,8 +413,11 @@ node orchestrator/cli.mjs health                                                
 node orchestrator/selfcheck.mjs         # 9/9 plans match expectation
 node orchestrator/test/verifying.mjs    # 8 assertions hold（验收态回归）
 node nodes/mac/test/lease.mjs           # 10 assertions hold（租约与注册表）
-node orchestrator/test/lease.mjs        # 15 assertions hold（失联判定三分法）
+node orchestrator/test/lease.mjs        # 27 assertions hold（失联判定三分法 + 升级阶梯）
 node orchestrator/test/lease-e2e.mjs    # 6 assertions hold（端到端：只提交一次）
+node orchestrator/test/suspect-policy-e2e.mjs # 14 assertions hold（失联四场景：忘了/没到预算/取消不了/早已结束）
+node core/test/cli-agents.mjs           # 19/19 assertions passed（声明表校验、占位符、输出解析、超时）
+node orchestrator/test/cli-agents-e2e.mjs # 6 assertions hold（cli:<name> 真跑一遍，含未声明与失败）
 node core/test/sse.mjs                  # 11 assertions hold（事件帧）
 node nodes/mac/test/events.mjs          # 7 assertions hold（写库与推送一致）
 node orchestrator/test/events-connect.mjs # 5 assertions hold（去重/重连/降级）
@@ -418,7 +427,7 @@ node orchestrator/validate-plans.mjs    # 13/13 valid + 1/1 负样本被拒
 node bin/test/start.mjs               # 12 assertions hold（一键启动：换端口 / 就绪 / 信号）
 node sdk/test/sdk.mjs                  # 13 assertions hold（SDK：真跑一次计划、错误形状、产物）
 node sdk/test/mcp.mjs                  # 10 assertions hold（MCP：stdout 只有帧、工具是投影）
-node protocol/check-boundaries.mjs      # 104 assertions hold / 0 violation
+node protocol/check-boundaries.mjs      # 492 assertions hold / 0 violation
 node protocol/test/parity.mjs           # 32/32 identical across JS and Python
 node deploy/check.mjs                   # 8/8 PASS
 ```

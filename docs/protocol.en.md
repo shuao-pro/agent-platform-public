@@ -14,9 +14,32 @@ The protocol layer is the **single source of truth** for this repository: who ma
 | `schemas/result.schema.json` | Result: `status` / `output` / `error_class` / `retryable` / `duration_ms` |
 | `semantics.json` | State machine, 18 event types, four error classes, retry parameters |
 | `semantic.mjs` / `semantic.py` | Dual implementations: `parse` / `validateValue` / `classifyError` / `canTransition` / `backoffMs` |
-| `boundaries.json` | Six-layer ownership + 28 boundary rules (which layer may reference which, including "verification decisions live only in the control plane", "SSE frames are defined in exactly one place", "`git worktree` appears in exactly one place") |
+| `boundaries.json` | Six-layer ownership + 38 boundary rules (which layer may reference which, including "verification decisions live only in the control plane", "SSE frames are defined in exactly one place", "`git worktree` appears in exactly one place") |
 
 A schema's `$id` is the **protocol namespace** (`dsh://agent-protocol/task/1.0.0`) and does not follow changes in the repository layout; implementations resolve `$ref` through `dsh://agent-protocol/<kind>/<version>`.
+
+`runtime` is an **open set**: besides the five built-in values (`auto` / `dsh_next` / `shell` / `local_dsh` /
+`local_shell`), anything shaped like `cli:<name>` is an external CLI agent (`^cli:[a-z][a-z0-9_]{1,31}# Protocol Layer (L2)
+English | [中文](./protocol.md)
+
+The protocol layer is the **single source of truth** for this repository: who may change task state and how, which errors should be retried, and how long to back off are all defined here; the control plane and execution nodes only call into it and never copy the rules.
+
+## Composition
+
+| File | Purpose |
+| --- | --- |
+| `schemas/task.schema.json` | Task unit: `task_id` / `runtime` / `prompt` / `timeout_s` / `depends_on` / `isolate` / `expect` … closed (`additionalProperties:false`) |
+| `schemas/plan.schema.json` | Plan: `plan_id` / `max_concurrency` / `max_runtime_s` / `tasks[]`, with tasks referencing `task` inside |
+| `schemas/execution.schema.json` | One execution: `execution_id` / `task_id` / `attempt` / `status` / timestamps |
+| `schemas/event.schema.json` | Event: `event_id` (of the form `node_id#seq`) / `type` / `ts` / `payload` |
+| `schemas/result.schema.json` | Result: `status` / `output` / `error_class` / `retryable` / `duration_ms` |
+| `semantics.json` | State machine, 18 event types, four error classes, retry parameters |
+| `semantic.mjs` / `semantic.py` | Dual implementations: `parse` / `validateValue` / `classifyError` / `canTransition` / `backoffMs` |
+| `boundaries.json` | Six-layer ownership + 38 boundary rules (which layer may reference which, including "verification decisions live only in the control plane", "SSE frames are defined in exactly one place", "`git worktree` appears in exactly one place") |
+
+A schema's `$id` is the **protocol namespace** (`dsh://agent-protocol/task/1.0.0`) and does not follow changes in the repository layout; ).
+The schema expresses that with `anyOf`, so attaching a new CLI never touches the protocol — the protocol fixes
+what it looks like, not which CLIs exist.
 
 ## State machine
 
@@ -107,7 +130,7 @@ Three contracts:
 
 ```bash
 node protocol/test/parity.mjs     # expects 32/32 identical across JS and Python, cold-ref ok
-node protocol/check-boundaries.mjs # expects 104 assertions hold / 0 violation
+node protocol/check-boundaries.mjs # expects 492 assertions hold / 0 violation
 node orchestrator/test/verifying.mjs # expects 8 assertions hold (verification-state regression)
 ```
 

@@ -153,6 +153,9 @@ say "暂存到 $STAGE_APP"
 mkdir -p "$STAGE_APP"
 cp -R "$REPO/core" "$REPO/nodes" "$REPO/protocol" "$STAGE_APP/"
 cp "$REPO/package.json" "$STAGE_APP/package.json"
+# CLI agent 的声明表跟着代码走：节点侧要按同一份表起 codex / claude。
+# 表里写的是「怎么起进程」，不是令牌；缺了这张表，cli: 任务在节点上会被装载层拒掉。
+if [[ -f $REPO/cli-agents.json ]]; then cp "$REPO/cli-agents.json" "$STAGE_APP/cli-agents.json"; fi
 # 助手的权限叠层（deploy/profiles/*.yml）必须跟着代码走：控制面只传相对路径，
 # 节点拿自己的仓库根去解析，文件不在这儿就是 422 agent_patch_missing。
 if [[ -d $REPO/deploy/profiles ]]; then

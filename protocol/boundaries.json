@@ -135,10 +135,12 @@
     {
       "id": "L4",
       "name": "Runtime 适配层",
-      "what": "把「跑一次 agent」封装成统一调用：spawn、握手、发 prompt、收流、取消、销毁；两个平台共用同一份实现。",
-      "owner": "core/acp.mjs（两端共用）+ nodes/*/ 适配器",
+      "what": "把「跑一次 agent」封装成统一调用：spawn、握手、发 prompt、收流、取消、销毁；两个平台共用同一份实现。外部 CLI 助手（codex / claude / …）也在这层：怎么起进程写在 cli-agents.json，怎么跑只有 core/cli-agents.mjs 一份。",
+      "owner": "core/acp.mjs（两端共用）+ core/cli-agents.mjs（外部 CLI 助手）+ nodes/*/ 适配器",
       "code": [
         "core/acp.mjs",
+        "core/cli-agents.mjs",
+        "cli-agents.json",
         "core/sse.mjs",
         "nodes/win/local-dsh.mjs",
         "nodes/mac/runtime-acp.mjs",
@@ -149,12 +151,15 @@
         "spawn dsh --profile acp",
         "说 JSON-RPC",
         "超时后杀进程",
-        "为一次执行准备独立工作树（core/worktree.mjs）"
+        "为一次执行准备独立工作树（core/worktree.mjs）",
+        "按 cli-agents.json 的声明起外部 CLI 助手（codex / claude / …），并解析它的输出"
       ],
       "must_not": [
         "决定任务成功还是失败（验收是 L1 的事）",
         "理解 prompt 内容",
-        "自己拼 git worktree 命令（换目录/换分支只会在一处改）"
+        "自己拼 git worktree 命令（换目录/换分支只会在一处改）",
+        "为某个具体 CLI 写专用代码路径（差异只许进声明表）",
+        "把 CLI 助手当 dsh 会话（它没有 profile，也不许假装有）"
       ],
       "why": "把「跑完了」和「跑对了」分开，才能换 runtime 而不改验收逻辑。"
     },
@@ -184,7 +189,7 @@
     "error_class": "仅 L2 的 classifyError 产出，禁止任何一侧内联判定",
     "artifacts": "L3 登记，L1 拉取，L2 只描述格式",
     "worktree": "L4 建与删，L1 只记账与展示，禁止跨任务合并（合并是人的决定）",
-    "agent": "core/agents.mjs 判（声明表 + 规则），L1 用它，L3 只透传到 --profile",
+    "agent": "core/agents.mjs 判 dsh 会话用哪个助手（声明表 + 规则），L1 用它，L3 只透传到 --profile；CLI 助手是另一套：runtime 本身就写 cli:<name>，它的「怎么起」在 L4 的 cli-agents.json，不经过 agents.json",
     "language": {
       "owner": "core/i18n.mjs",
       "claim": "界面语言（zh/en）只由 core/i18n.mjs 解析；其它文件不得自己读 LANG/AP_LANG 环境变量",
@@ -449,6 +454,20 @@
       "claim": "zsh 默认不做单词切分：deploy/mac 下的脚本不许用「变量非空才展开」把多个参数一次拼出来（那是 bash 习惯），否则整串会变成一个参数，报出来像参数解析坏了",
       "path": "{deploy/mac}",
       "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*:\\+[^}]*\"",
+      "must": "absent"
+    },
+    {
+      "id": "R38",
+      "claim": "外部 CLI 助手只许有一份实现：怎么起进程是数据（cli-agents.json），怎么跑进程是 core/cli-agents.mjs；在编排器或节点里再写一遍 spawn codex/claude 的分支，三份实现里必然有两份漏掉超时或输出截断",
+      "path": "{orchestrator/orchestrator.mjs,nodes/mac/agent.mjs,nodes/win/local-dsh.mjs,bin/ap.mjs,bin/start.mjs,deploy}",
+      "pattern": "spawn\\([^)]*codex|spawn\\([^)]*claude|execFile\\([^)]*codex|execFile\\([^)]*claude",
+      "must": "absent"
+    },
+    {
+      "id": "R39",
+      "claim": "CLI 助手不许被绕开权限边界：适配层只传声明表里的 sandbox / permission_mode，不许出现「跳过权限确认」这类开关（那等于把只读评审变成全权）",
+      "path": "{core/cli-agents.mjs,cli-agents.json}",
+      "pattern": "dangerously-skip-permissions|bypassPermissions|--yolo|--dangerously",
       "must": "absent"
     }
   ]

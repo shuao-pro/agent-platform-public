@@ -299,6 +299,28 @@ function cmdAgents(argv) {
 }
 
 // ── doctor ─────────────────────────────────────────────
+/**
+ * doctor 用的极简「装没装」探测：只在 PATH 与 PATHEXT 里找，不执行任何东西。
+ * 真正的解析在 core/cli-agents.mjs（它还认 candidates 与 ~），这里只是为了
+ * 不把一次体检变成「启动两个 CLI」。
+ */
+function resolveCliBin(def) {
+  const exts = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean) : [''];
+  const dirs = String(process.env.PATH || '').split(process.platform === 'win32' ? ';' : ':').filter(Boolean);
+  for (const name of def.bin || []) {
+    for (const dir of dirs) {
+      for (const ext of exts) {
+        try {
+          if (fs.existsSync(path.join(dir, name + ext))) return path.join(dir, name + ext);
+        } catch {
+          /* 坏路径当没有 */
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function withTimeout(promise, ms, what) {
   return Promise.race([
     promise,
@@ -422,6 +444,36 @@ async function cmdDoctor(argv) {
     );
   } catch (err) {
     add(t('助手', 'agents'), 'fail', String((err && err.message) || err));
+  }
+
+  /**
+   * 外部 CLI 适配器：声明了却不在这台机器上，等于计划里写了个跑不起来的 runtime。
+   * 这里只报告「找到没 / 缺哪个环境变量」，不代跑 —— 一次 codex 调用是几十秒和真钱。
+   */
+  try {
+    const { loadCliAgents } = await import('../core/cli-agents.mjs');
+    const creg = loadCliAgents();
+    const names = Object.keys(creg.agents);
+    if (creg.missing || !names.length) {
+      add(t('适配器', 'adapters'), 'ok', t('未声明（只用内置运行时）', 'none declared (built-in runtimes only)'));
+    } else {
+      const bad = [];
+      const warn = [];
+      for (const name of names) {
+        const def = creg.agents[name];
+        const lack = (def.env_required || []).filter((k) => !process.env[k]);
+        const found = resolveCliBin(def);
+        if (!found) bad.push(t(name + ' 未安装', name + ' not installed'));
+        else if (lack.length) warn.push(name + t(' 缺 ', ' missing ') + lack.join(','));
+      }
+      add(
+        t('适配器', 'adapters'),
+        bad.length ? 'fail' : warn.length ? 'warn' : 'ok',
+        names.length + t(' 个 · ', ' · ') + names.join(', ') + (bad.length ? ' · ' + bad.join(', ') : '') + (warn.length ? ' · ' + warn.join(' · ') : ''),
+      );
+    }
+  } catch (err) {
+    add(t('适配器', 'adapters'), 'fail', String((err && err.message) || err));
   }
 
   /**

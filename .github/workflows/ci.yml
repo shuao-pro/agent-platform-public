@@ -73,6 +73,8 @@ jobs:
           node orchestrator/test/agents-e2e.mjs
 
       # JS 与 Python 两套实现必须逐字节一致 —— 这是协议层唯一的真正约束。
+      - name: cli agents (codex / claude adapter)
+        run: node core/test/cli-agents.mjs && node orchestrator/test/cli-agents-e2e.mjs
       - name: protocol parity (js vs python)
         run: |
           python3 --version

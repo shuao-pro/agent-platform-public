@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "note": "外部 CLI 助手（codex / claude / 任何接受一个提示词就干活的命令行 agent）的启动方式只写在这里。加一个新助手 = 加一段 JSON，不用改代码；它的名字同时就是计划里可以写的 runtime。",
+  "note_en": "The launch recipe for external CLI agents (codex / claude / any command-line agent that takes one prompt) lives only here. Adding an agent is a JSON block, not code; its name doubles as the runtime a plan may declare.",
+  "agents": {
+    "codex": {
+      "description": "OpenAI Codex CLI，非交互 exec；提示词走 stdin，正文取 -o 写出的最后一条消息",
+      "description_en": "OpenAI Codex CLI in non-interactive exec mode; prompt on stdin, body read from the last message written by -o",
+      "runs_on": "any",
+      "bin": [
+        "codex"
+      ],
+      "candidates": [
+        "~/.local/bin/codex",
+        "/opt/homebrew/bin/codex",
+        "/usr/local/bin/codex"
+      ],
+      "args": [
+        "exec",
+        "--json",
+        "-o",
+        "{last_message}",
+        "-",
+        "--skip-git-repo-check",
+        "-s",
+        "{sandbox}"
+      ],
+      "optional": [
+        {
+          "when": "model",
+          "args": [
+            "-m",
+            "{model}"
+          ]
+        },
+        {
+          "when": "cwd",
+          "args": [
+            "-C",
+            "{cwd}"
+          ]
+        }
+      ],
+      "prompt": "stdin",
+      "env_required": [
+        "FREELLMAPI_API_KEY"
+      ],
+      "defaults": {
+        "sandbox": "workspace-write"
+      },
+      "output": {
+        "kind": "jsonl",
+        "text_file": "last_message",
+        "session_path": "thread_id"
+      },
+      "timeout_s": 1800
+    },
+    "claude": {
+      "description": "Claude Code，-p 打印模式；提示词走 stdin，正文取 JSON 的 result 字段",
+      "description_en": "Claude Code in -p print mode; prompt on stdin, body read from the JSON result field",
+      "runs_on": "any",
+      "bin": [
+        "claude"
+      ],
+      "candidates": [
+        "~/.local/bin/claude",
+        "/opt/homebrew/bin/claude",
+        "/usr/local/bin/claude"
+      ],
+      "args": [
+        "-p",
+        "--output-format",
+        "json",
+        "--permission-mode",
+        "{permission_mode}"
+      ],
+      "optional": [
+        {
+          "when": "model",
+          "args": [
+            "--model",
+            "{model}"
+          ]
+        }
+      ],
+      "prompt": "stdin",
+      "env_required": [],
+      "defaults": {
+        "permission_mode": "acceptEdits"
+      },
+      "output": {
+        "kind": "json",
+        "text_path": "result",
+        "error_path": "is_error",
+        "session_path": "session_id",
+        "cost_path": "total_cost_usd"
+      },
+      "timeout_s": 1800
+    }
+  }
+}

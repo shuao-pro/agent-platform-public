@@ -431,6 +431,7 @@ $ ap doctor
   ✓ plans         13 plans · protocol 1.0.0 validated
   ✓ ledgers       9 files · 0 in flight
   ✓ agents        2 · default coder · 1 rule
+  ! adapters      2 · codex, claude · codex is missing FREELLMAPI_API_KEY
   ✓ node          http://192.168.1.2:8800 · 2 worker
   ! console port  8790 in use (3012 C:\Program Files\nodejs\node.exe C:\src\proxy.mjs)
 
@@ -442,12 +443,15 @@ An unreachable node is only a reminder: local plans (`local_*`) still run as usu
 
 The "agents" row checks `agents.json`: an invalid declaration table, or a `patch` pointing at a nonexistent file, is a `✗` (dispatch would be guaranteed to fail);
 a `profile` that does not exist on this machine is only a `!` — this machine may only run local tasks, and the remote node verifies things for itself.
+The "adapters" row checks `cli-agents.json`: nothing declared is `✓` (built-in runtimes only); declared but the binary cannot be found is `✗`;
+installed but missing an environment variable it declares (say codex's `FREELLMAPI_API_KEY`) is only a `!` — that is this machine's environment, not a config error.
+
 An occupied port is printed together with the occupant (`core/ports.mjs`), so you no longer have to dig through `netstat` yourself.
 
 ### ap test
 
 ```bash
-ap test                  # run all 27 steps of test:all, stopping at the first failure
+ap test                  # run all 30 steps of test:all, stopping at the first failure
 ap test console          # run only the step whose name contains console (substring match)
 ap test lease
 ```
@@ -465,11 +469,27 @@ It uses `test:all` from `package.json`, the same chain as CI, without keeping a 
 Delegated commands pass their exit codes through unchanged — that is what lets `ap run … && ap pull …` short-circuit as expected in scripts.
 `Ctrl+C` is forwarded to the child process, and no orphan processes are left behind.
 
+## External CLI agents (`cli:<name>`)
+
+Besides the four built-in runtimes, a plan's `runtime` may be `cli:<name>`, where `name` is a key in `cli-agents.json`:
+
+```json
+{ "task_id": "review", "runtime": "cli:claude", "prompt": "Read-only review of docs/CLI.md; list inconsistencies",
+  "model": "claude-sonnet-4-5", "expect": "REVIEW_DONE", "timeout_s": 600 }
+```
+
+- How to launch is **data** (`cli-agents.json`); how to run it has exactly one implementation (`core/cli-agents.mjs`). Adding a CLI is a JSON block.
+- Local by default (the binary lives on the control plane); an explicit `"affinity": "mac"` sends it to the node.
+- `model` only means something to an external CLI (codex `-m` / claude `--model`); built-in runtimes ignore it.
+- A broken table, a missing binary, or a missing declared environment variable fails **before** dispatch and names what is missing; once running, the CLI reporting `turn.failed` / `is_error` counts as failure too (even with exit code 0).
+- Check the "adapters" row of `ap doctor`, or `ap agents` for built-in assistants — those are two different sets, and CLI agents do not go through `agents.json`.
+
 ## Environment variables
 
 | Variable | Purpose |
 | --- | --- |
 | `AP_NODE` | Path to the real node. It must be set when running `ap` inside an Electron host (`process.execPath` points at the Electron binary), otherwise execution is refused — spawning a `.mjs` with Electron would pull up another Electron |
+| `AP_CLI_AGENTS_FILE` | Use a different external CLI agent declaration table; default `<repo>/cli-agents.json`. A plan's `runtime: "cli:codex"` reads it |
 | `GW_URL` / `GW_TOKEN` | Override the node address and token (the default reads `nodes.json`, see `ap nodes`); with neither set nor a manifest, `http://127.0.0.1:8800` |
 | `DSH_NODES_FILE` | Use a different node manifest; default `$DSH_AGENT_HOME/nodes.json` |
 | `GW_CA` / `DSH_TLS_CA` | Which CA to trust (for a server or a self-signed CA). Unset uses the system trust store |

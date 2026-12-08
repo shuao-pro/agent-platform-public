@@ -268,6 +268,37 @@ Seven hard agreements:
 
 One trap worth remembering: `checkPin` runs only when `socket.authorized !== false`. A request with a pin but no CA fails at the trust step first, and comparing the fingerprint there would report "certificate missing" when the truth is "I do not trust this certificate".
 
+## 1.72 Who owns external CLI agents
+
+This answers "how do Codex / Claude Code plug in". The answer is **a declaration table plus one runner**:
+differences go into `cli-agents.json`, shared pitfalls get solved once.
+
+| Who | Only does | Must not |
+|-----|-----------|----------|
+| `cli-agents.json` (L4 data) | Declares each CLI: how to build argv, whether the prompt goes through argv or stdin, how to read output, which env var it needs, its default permission level | Hold logic; hold tokens; describe orchestration (that is the plan's job) |
+| `core/cli-agents.mjs` (L4) | Validate the table, resolve the binary (PATHEXT-aware), expand placeholders and optional groups, spawn, time out/cancel, extract text and errors per `output`, shape the result exactly like `runtime-shell`/`runtime-acp` | Know any one CLI's semantics; decide whether the task passed (that is the orchestrator and the acceptance predicate) |
+| `orchestrator/orchestrator.mjs` / `nodes/mac/agent.mjs` | On `cli:<name>`, call the runner — **the same line on both ends** | Write `spawn codex`-style branches (R38) |
+
+Three hard agreements:
+
+1. **The name is the runtime.** A plan writes `"runtime": "cli:codex"`; there is no enum entry per CLI —
+   `task.schema.json` changed `runtime` from an enum to `anyOf: [enum, /^cli:[a-z][a-z0-9_]{1,31}$/]`.
+   A misspelled name is rejected at load time (`stage: 'runtime'`) instead of reaching a node that answers `unknown runtime`.
+2. **A CLI's flag names are its dialect; the runner should not be taught them.** Placeholders such as
+   `{sandbox}` and `{permission_mode}` work as soon as `defaults` declares them. The first implementation
+   only knew four built-in placeholders, so the whole table failed to load — a new key in a data file had
+   turned into a code change, which is exactly what this design exists to avoid.
+3. **CLI agents do not go through `agents.json`.** They have no profile, and layering a dsh session on top
+   would be self-deception: `_agent = null`, `agent_profile` empty in the ledger, output shows `agent=-`.
+   The permission boundary still exists, it just lives elsewhere — codex's `-s` and claude's
+   `--permission-mode` come from `defaults`, and no "skip every confirmation" switch may appear in the
+   table or the runner (R39).
+
+Two easy-to-miss trade-offs: **local by default** (the binary is installed on the control plane) and only an
+explicit `affinity: "mac"` sends it to the node — "codex exists on this machine" and "this task belongs on
+that machine" are different questions. And **the CLI calling itself failed counts as failure**: `turn.failed`
+/ `is_error` fails even with exit code 0, because it is closer to the truth than the exit code.
+
 ## 1.5 What layer `core/` is
 
 `core/` is not a seventh layer; it is the **cross-layer reusable implementation base**: any layer may import it, but it carries no business judgment itself.
@@ -352,7 +383,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 
 ## 6. How boundaries are verified
 
-`protocol/check-boundaries.mjs` compiles the 36 rules of `boundaries.json` into 463 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
+`protocol/check-boundaries.mjs` compiles the 38 rules of `boundaries.json` into 492 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
 
 | Rule | What the assertion checks |
 |------|---------|
@@ -389,13 +420,15 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 | R35 | Mac-side scripts run under zsh, so `path` may not be a local variable name: in zsh `path` and `PATH` are the same thing, and assigning `/health` makes `curl` and `sleep` unfindable inside that function (the same code is correct under bash, so a local run cannot catch it) |
 | R36 | Re-running `install.sh` may not quietly narrow the allow-list back to loopback: the whitelist resolves as "environment variable > the installed plist's current value > loopback" and prints which source it used. Otherwise "it worked yesterday and 403s today" gets debugged as a network fault when a reinstall caused it |
 | R37 | Mac-side scripts run under zsh, which does not word-split by default: never build several arguments with a "expand only if set" construct (that is bash habit). `${DSH_TLS_SAN:+--san "$DSH_TLS_SAN"}` becomes a single argument in zsh, so `certs.mjs` reports `unknown option --san DNS:...` — it looks like broken argument parsing but is a shell difference |
+| R38 | External CLI agents have exactly one implementation: the orchestrator, the node, `ap`, the launcher and `deploy/` may not spawn `codex` / `claude` themselves (timeouts, cancellation, output truncation and the Windows `.cmd` shim written three times means two of them are wrong) |
+| R39 | CLI agents may not bypass the permission boundary: neither the table nor the runner may contain `dangerously-skip-permissions`, `bypassPermissions` or `--yolo` — that turns a read-only review into full access |
 
 R4 was once written as absent ("must not inline the four-class list"), and the semantic layer itself ended up flagged as a violation — **rules must be checked for self-consistency too**; it has been changed to present.
 
 ## 7. Extension actions (follow this order and boundaries survive)
 
 - **Add an execution node**: copy `~/AgentPlatform/app` on a Mac (including `core/` and `protocol/`) → change `DSH_NODE_ID` and the listen port → add the node address to the L1 ledger → **leave L0/L2 alone**. Nodes carry no routing logic, which is why they scale out horizontally.
-- **Swap the runtime** (e.g. attach Codex): write a new L4 adapter (`nodes/*/runtime-*.mjs`) implementing "spawn→handshake→prompt→collect the stream→cancel→destroy"; L1's verification and retry logic stays unchanged.
+- **Swap the runtime**: write a new L4 adapter (`nodes/*/runtime-*.mjs`) implementing "spawn→handshake→prompt→collect the stream→cancel→destroy"; L1's verification and retry logic stays unchanged. If the other side is a command-line program (Codex, Claude Code and friends), **do not write a sixth adapter** — add an entry to `cli-agents.json` and write `runtime: "cli:<name>"` in the plan; come back to the adapter only when it is not "start a process".
 - **Add an assistant**: add an entry in `agents.json` (profile + optional permission overlay + capabilities), and add a regex to `rules` if automatic dispatch is wanted; **leave the control plane and nodes alone**. If the overlay writes `defaultPreset`, the same file must define that preset (`core/test/agents.mjs` checks it).
 - **Add a field**: change `schemas/*.json` + both `semantic` mirrors + add a corpus case → `parity.mjs` must still be all green → then touch L1/L3.
 - **Add a state**: change only the status table in `semantics.json` and `canTransition`; other layers read from the semantic layer and must not hardcode the enum.

@@ -21,14 +21,28 @@
     },
     "runtime": {
       "type": "string",
-      "enum": [
-        "auto",
-        "dsh_next",
-        "shell",
-        "local_dsh",
-        "local_shell"
+      "description": "auto / 协议内置运行时 / cli:<name>（cli-agents.json 里声明过的 CLI agent）。名字有没有被声明过由装载层判，schema 只管形状。",
+      "anyOf": [
+        {
+          "enum": [
+            "auto",
+            "dsh_next",
+            "shell",
+            "local_dsh",
+            "local_shell"
+          ]
+        },
+        {
+          "pattern": "^cli:[a-z][a-z0-9_]{1,31}$"
+        }
       ],
       "default": "auto"
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "可选：透传给 CLI agent 的模型名（codex -m / claude --model）。协议内置运行时忽略它。"
     },
     "cwd": {
       "type": "string",

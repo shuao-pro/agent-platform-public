@@ -14,9 +14,31 @@
 | `schemas/result.schema.json` | 结果：`status` / `output` / `error_class` / `retryable` / `duration_ms` |
 | `semantics.json` | 状态机、18 种事件类型、错误四分类、重试参数 |
 | `semantic.mjs` / `semantic.py` | 双实现：`parse` / `validateValue` / `classifyError` / `canTransition` / `backoffMs` |
-| `boundaries.json` | 六层归属 + 28 条边界规则（哪层可以引用哪层，含「验收判定只在控制面」「SSE 帧只在一处定义」「`git worktree` 只在一处出现」） |
+| `boundaries.json` | 六层归属 + 38 条边界规则（哪层可以引用哪层，含「验收判定只在控制面」「SSE 帧只在一处定义」「`git worktree` 只在一处出现」） |
 
 schema 的 `$id` 是**协议命名空间**（`dsh://agent-protocol/task/1.0.0`），不跟随仓库目录变化；实现按 `dsh://agent-protocol/<kind>/<version>` 解析 `$ref`。
+
+`runtime` 是**开放集合**：五个内置值（`auto` / `dsh_next` / `shell` / `local_dsh` / `local_shell`）之外，
+任何形如 `cli:<name>` 的值都属于「外部 CLI 助手」（`^cli:[a-z][a-z0-9_]{1,31}# 协议层（L2）
+中文 | [English](./protocol.en.md)
+
+协议层是这个仓库的**唯一事实源**：谁能怎么改任务状态、什么错误该重试、退避多久，全部在这里定义，控制面与执行节点只调用、不复制规则。
+
+## 组成
+
+| 文件 | 作用 |
+| --- | --- |
+| `schemas/task.schema.json` | 任务单元：`task_id` / `runtime` / `prompt` / `timeout_s` / `depends_on` / `isolate` / `expect` … 封闭（`additionalProperties:false`） |
+| `schemas/plan.schema.json` | 计划：`plan_id` / `max_concurrency` / `max_runtime_s` / `tasks[]`，任务内引用 `task` |
+| `schemas/execution.schema.json` | 一次执行：`execution_id` / `task_id` / `attempt` / `status` / 时间戳 |
+| `schemas/event.schema.json` | 事件：`event_id`（形如 `node_id#seq`）/ `type` / `ts` / `payload` |
+| `schemas/result.schema.json` | 结果：`status` / `output` / `error_class` / `retryable` / `duration_ms` |
+| `semantics.json` | 状态机、18 种事件类型、错误四分类、重试参数 |
+| `semantic.mjs` / `semantic.py` | 双实现：`parse` / `validateValue` / `classifyError` / `canTransition` / `backoffMs` |
+| `boundaries.json` | 六层归属 + 38 条边界规则（哪层可以引用哪层，含「验收判定只在控制面」「SSE 帧只在一处定义」「`git worktree` 只在一处出现」） |
+
+）。schema 用 `anyOf`
+表达这件事，所以接一个新的 CLI 不用改协议——协议只约定「它长什么样」，不约定「有哪些 CLI」。
 
 ## 状态机
 
@@ -107,7 +129,7 @@ PENDING → QUEUED → RUNNING → (VERIFYING) → SUCCEEDED
 
 ```bash
 node protocol/test/parity.mjs     # 期望 32/32 identical across JS and Python, cold-ref ok
-node protocol/check-boundaries.mjs # 期望 104 assertions hold / 0 violation
+node protocol/check-boundaries.mjs # 期望 492 assertions hold / 0 violation
 node orchestrator/test/verifying.mjs # 期望 8 assertions hold（验收态回归）
 ```
 

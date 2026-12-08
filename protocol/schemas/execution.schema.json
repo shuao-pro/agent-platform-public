@@ -33,11 +33,18 @@
     },
     "runtime": {
       "type": "string",
-      "enum": [
-        "dsh_next",
-        "shell",
-        "local_dsh",
-        "local_shell"
+      "anyOf": [
+        {
+          "enum": [
+            "dsh_next",
+            "shell",
+            "local_dsh",
+            "local_shell"
+          ]
+        },
+        {
+          "pattern": "^cli:[a-z][a-z0-9_]{1,31}$"
+        }
       ]
     },
     "status": {

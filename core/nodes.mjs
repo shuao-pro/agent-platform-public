@@ -52,10 +52,10 @@ export function loadNodes(file) {
   try {
     doc = JSON.parse(fs.readFileSync(p, 'utf8'));
   } catch (e) {
-    return { file: p, exists: true, error: 'nodes.json 解析失败: ' + (e.message || e), doc: null };
+    return { file: p, exists: true, error: 'nodes.json failed to parse: ' + (e.message || e), doc: null };
   }
   if (!doc || typeof doc !== 'object' || typeof doc.nodes !== 'object' || !doc.nodes) {
-    return { file: p, exists: true, error: 'nodes.json 缺少 nodes 对象', doc: null };
+    return { file: p, exists: true, error: 'nodes.json has no "nodes" object', doc: null };
   }
   return { file: p, exists: true, error: null, doc };
 }
@@ -134,14 +134,14 @@ export function controlNode(name, file) {
 
   const warnings = [];
   // 没清单也没令牌 = 单机跑本地计划，这不是问题；配了清单还缺令牌才是问题。
-  if (!token && st.exists) warnings.push('没有令牌（GW_TOKEN 或 nodes.json 的 token_env 都没给）');
-  if (entry.token && !tokenEnvName) warnings.push('nodes.json 里直接写了 token，建议改成 token_env');
+  if (!token && st.exists) warnings.push('no token (neither GW_TOKEN nor the token_env named by nodes.json)');
+  if (entry.token && !tokenEnvName) warnings.push('nodes.json writes token directly; prefer token_env');
   if (/^https:/.test(url) && !ca && !pin && !process.env.GW_INSECURE) {
-    warnings.push('节点是 https，但既没有 ca 也没有 pin：自签证书会握手失败（cert_untrusted）');
+    warnings.push('node is https but has neither ca nor pin: a self-signed cert will fail the handshake (cert_untrusted)');
   }
-  if (process.env.GW_INSECURE) warnings.push('GW_INSECURE=1：不校验证书，链路上任何人可冒充节点');
+  if (process.env.GW_INSECURE) warnings.push('GW_INSECURE=1: certificates are not verified; anyone on the path can impersonate the node');
   if (sshConf && sshConf.key && !fs.existsSync(sshConf.key)) {
-    warnings.push('ssh 私钥不存在：' + sshConf.key);
+    warnings.push('ssh private key not found: ' + sshConf.key);
   }
 
   return {

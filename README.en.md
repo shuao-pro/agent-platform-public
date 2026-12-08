@@ -155,6 +155,7 @@ Details are in [ARCHITECTURE.md](ARCHITECTURE.md) (every boundary has a `check-b
 | `local_dsh` | Windows | Local DSH agent (ACP) |
 | `shell` | Mac | Remote commands (`zsh -lc`) |
 | `dsh_next` | Mac | Remote DSH agent (ACP) |
+| `cli:<name>` | Either side | External CLI agent (codex / claude / anything in the declaration table) |
 
 Routing is a pure function and prints its reasoning: explicit `affinity` → explicit `runtime` → platform keyword count → a tie stays on Windows (one hop fewer).
 
@@ -179,6 +180,32 @@ Routing is a pure function and prints its reasoning: explicit `affinity` → exp
 - Misconfiguration fails immediately: a profile that does not exist, a patch that does not exist, a preset declared in the patch that did not take effect (`profile_not_activated`) — all fail before the prompt is sent, and never fall back to the default full-privilege session.
 - See the current assignment: `node bin/ap.mjs agents`; add `--plan verifying-e2e` to see who each task in a plan will be dispatched to.
 
+### External CLI agents: `cli-agents.json`
+
+The previous section is about **DSH sessions**. Codex, Claude Code and friends are a different shape: the CLI *is* the executor, so there is no profile to layer on. They go through a declaration table:
+
+```json
+{
+  "agents": {
+    "codex": {
+      "bin": ["codex"],
+      "args": ["exec", "--json", "-o", "{last_message}", "-", "--skip-git-repo-check", "-s", "{sandbox}"],
+      "optional": [{ "when": "model", "args": ["-m", "{model}"] }],
+      "prompt": "stdin",
+      "env_required": ["FREELLMAPI_API_KEY"],
+      "defaults": { "sandbox": "workspace-write" },
+      "output": { "kind": "jsonl", "text_file": "last_message", "session_path": "thread_id" }
+    }
+  }
+}
+```
+
+- A plan writes `"runtime": "cli:codex"` (or `cli:claude`). The name *is* the runtime, so adding one never touches the schema or the code.
+- **How to launch it is data; how to run it exists once.** Timeouts, cancellation, output truncation, the Windows `.cmd` shim, a login shell that cannot see `~/.local/bin` — each solved once in `core/cli-agents.mjs`. A new agent is a JSON block.
+- The permission boundary still lives in config: codex's `-s` and claude's `--permission-mode` come from `defaults`, and there is **no** "skip every confirmation" switch (R39 asserts it).
+- A missing environment variable, an uninstalled binary, or the CLI reporting `turn.failed` all fail immediately and name what is missing; `ap doctor` prints a separate `adapters` row.
+- Placement: local by default (the binary lives on the control plane); only an explicit `affinity: "mac"` sends it to the node.
+
 ## What a Plan Looks Like
 
 ```json
@@ -198,13 +225,13 @@ Fields are closed-validated by `protocol/schemas/plan.schema.json`; a wrong fiel
 ## Verification Baseline
 
 ```bash
-node protocol/check-boundaries.mjs   # 463 assertions
+node protocol/check-boundaries.mjs   # 492 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS (really runs one cross-machine task)
 ```
 
-Twenty-eight regression suites in total (`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …); after changing the protocol / control plane / node they must all be green. CI runs twenty-seven of them; `selfcheck` and `deploy/check.mjs` are run manually, and the latter needs a real Mac node.
+Thirty regression suites in total (`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …); after changing the protocol / control plane / node they must all be green. CI runs twenty-nine of them; `selfcheck` and `deploy/check.mjs` are run manually, and the latter needs a real Mac node.
 
 ## Language
 

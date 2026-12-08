@@ -194,6 +194,8 @@ for (const [name, args] of [
   ['plans', ['plans']],
   ['version', ['version']],
   ['agents', ['agents']],
+  ['nodes', ['nodes']],
+  ['doctor', ['doctor']],
 ]) {
   await ok('ap --lang en ' + name + ' 输出无中文', () => {
     const out = apEn(args);

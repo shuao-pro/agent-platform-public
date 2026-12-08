@@ -417,6 +417,7 @@ $ ap doctor
   ✓ 计划        13 个 · 协议 1.0.0 校验通过
   ✓ 台账        9 份 · 0 个在飞
   ✓ 助手        2 个 · 默认 coder · 1 条规则
+  ! 适配器      2 个 · codex, claude · codex 缺 FREELLMAPI_API_KEY
   ✓ 节点        http://192.168.1.2:8800 · 2 worker
   ! 控制台端口  8790 已被占用（3012 C:\Program Files\nodejs\node.exe C:\src\proxy.mjs）
 
@@ -428,12 +429,15 @@ doctor: 全部通过
 
 「助手」一行查的是 `agents.json`：声明表不合法、`patch` 指向的文件不存在都是 `✗`（那样派发一定失败）；
 某个 `profile` 在本机不存在只是 `!`——这台机器可能只跑本地任务，远端节点自己会验。
+「适配器」一行查的是 `cli-agents.json`：没声明是 `✓`（只用内置运行时）；声明了但二进制找不到是 `✗`；
+装了却缺它声明的环境变量（比如 codex 的 `FREELLMAPI_API_KEY`）只是 `!`——那是这台机器的环境，不是配置错误。
+
 端口被占用会连占用者一起打出来（`core/ports.mjs`），不用再自己去翻 `netstat`。
 
 ### ap test
 
 ```bash
-ap test                  # 跑 test:all 的全部 27 步，失败即停
+ap test                  # 跑 test:all 的全部 30 步，失败即停
 ap test console          # 只跑名字里含 console 的那一步（子串匹配）
 ap test lease
 ```
@@ -451,6 +455,21 @@ ap test lease
 被委托的命令退出码原样透传——脚本里 `ap run … && ap pull …` 才能按预期短路。
 `Ctrl+C` 会转给子进程，不会留下孤儿进程。
 
+## 外部 CLI 助手（`cli:<name>`）
+
+计划里的 `runtime` 除了内置的四个，还可以写 `cli:<name>` —— `name` 就是 `cli-agents.json` 里的键：
+
+```json
+{ "task_id": "review", "runtime": "cli:claude", "prompt": "只读评审 docs/CLI.md，列出不一致处",
+  "model": "claude-sonnet-4-5", "expect": "REVIEW_DONE", "timeout_s": 600 }
+```
+
+- 怎么起进程是**数据**（`cli-agents.json`），怎么跑只有一份实现（`core/cli-agents.mjs`）；加一个 CLI 只加一段 JSON。
+- 默认在本机跑（二进制装在控制面）；显式写 `"affinity": "mac"` 才下发到节点。
+- `model` 只对外部 CLI 有意义（codex `-m` / claude `--model`），内置运行时忽略它。
+- 声明表写错、二进制找不到、缺它声明的环境变量，都在**派发前**失败并说清缺什么；跑起来之后 CLI 自己报 `turn.failed` / `is_error` 也算失败（退出码 0 也一样）。
+- 先跑 `ap doctor` 看「适配器」一行，或 `ap agents` 看内置助手——两者是两套东西，CLI 助手不经过 `agents.json`。
+
 ## 环境变量
 
 | 变量 | 作用 |
@@ -466,6 +485,7 @@ ap test lease
 | `DSH_TLS_REQUIRE` | `1` 时没有证书就启动失败，绝不静默退成明文 |
 | `DSH_TLS_CLIENT_CA` | 设了就开双向 TLS（要求客户端出示证书） |
 | `DSH_TLS_MIN_VERSION` | 最低 TLS 版本，默认 `TLSv1.2` |
+| `AP_CLI_AGENTS_FILE` | 换一份外部 CLI 助手声明表，默认 `<repo>/cli-agents.json`。计划里写 `runtime: "cli:codex"` 用它 |
 | `GW_TIMEOUT_MS` | 单次节点请求超时，默认 60000 |
 | `DSH_AGENT_HOME` | 改数据目录（台账/产物/工作树都在它下面），默认 `<repo>/runtime` |
 | `CONSOLE_HOST` / `CONSOLE_PORT` | 控制台监听地址与端口，默认 `127.0.0.1:8790` |

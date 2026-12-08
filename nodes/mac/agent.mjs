@@ -35,6 +35,9 @@ import { createWorktree, removeWorktree } from '../../core/worktree.mjs';
 import { receiveFile, uploadAllowed } from './upload.mjs';
 import { runDshTask } from './runtime-acp.mjs';
 import { runRaw, runShellTask } from './runtime-shell.mjs';
+// CLI agent（codex / claude …）走同一个适配层：节点不需要为每个 CLI 各写一份
+// 超时、取消、输出解析，那是控制面与本机共用的同一张声明表。
+import { loadCliAgents, runCliAgent, isCliRuntime, cliAgentName } from '../../core/cli-agents.mjs';
 
 const log = createLogger('agent');
 const NODE_ID = str('DSH_NODE_ID', os.hostname().split('.')[0].toLowerCase());
@@ -180,7 +183,18 @@ async function runTask(taskId) {
   try {
     if (task.isolate) workCtx = setupWorktree(taskId, task);
 
-    if (task.runtime === 'dsh_next') {
+    if (isCliRuntime(task.runtime)) {
+      const r = await runCliAgent({
+        name: cliAgentName(task.runtime),
+        prompt: task.prompt,
+        cwd: workCtx.cwd || WORKSPACE_DIR,
+        model: task.model,
+        timeoutS: Number(task.timeout_s) || DEFAULT_TIMEOUT,
+        registry: loadCliAgents(),
+      });
+      store.emit(taskId, 'cli.exit', { code: r.code, agent: cliAgentName(task.runtime) });
+      ({ status, text, error } = r);
+    } else if (task.runtime === 'dsh_next') {
       ({ status, text, error } = await runDshTask({
         store,
         task: { ...task, cwd: workCtx.cwd },

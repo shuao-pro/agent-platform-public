@@ -150,6 +150,8 @@ rm -rf $AGENT_HOME/app
 mkdir -p $AGENT_HOME/app
 cp -R $REPO/core $REPO/nodes $REPO/protocol $AGENT_HOME/app/
 cp $REPO/package.json $AGENT_HOME/app/package.json
+# CLI agent 声明表：与 swap.sh 同一份约定（节点侧起 codex / claude 要读它）。
+if [ -f "$REPO/cli-agents.json" ]; then cp "$REPO/cli-agents.json" "$AGENT_HOME/app/cli-agents.json"; fi
 # 助手权限叠层跟着代码装（见 swap.sh 同一处注释）
 if [ -d "$REPO/deploy/profiles" ]; then
   mkdir -p "$AGENT_HOME/app/deploy"

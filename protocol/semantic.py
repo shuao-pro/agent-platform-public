@@ -92,6 +92,12 @@ def validate_value(schema, value, parts=None, errors=None):
         return validate_value(_resolve_ref(schema["$ref"]), value, parts, errors)
 
     at = _pointer(parts)
+    if isinstance(schema.get("anyOf"), list):
+        # 命中任一支即通过；全不中只报一条（与 Node 侧同一口径）。
+        if not any(not validate_value(sub, value, parts, []) for sub in schema["anyOf"]):
+            errors.append({"path": at, "code": "anyOf",
+                           "message": "must match one of " + json.dumps(schema["anyOf"], ensure_ascii=False, separators=(",", ":"))})
+            return errors
     stype = schema.get("type")
     if stype and stype in TYPE_CHECKS and not TYPE_CHECKS[stype](value):
         errors.append({"path": at, "code": "type", "message": "expected " + stype})
