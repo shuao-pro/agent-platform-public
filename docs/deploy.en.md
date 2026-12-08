@@ -31,7 +31,7 @@ If the cable goes down, just switch `GW_URL` to the tailnet-side address; nothin
 Put the repository on the Mac, then:
 
 ```bash
-git clone https://github.com/<you>/agent-platform.git ~/src/agent-platform
+git clone https://github.com/shuao-pro/agent-platform-public.git ~/src/agent-platform
 cd ~/src/agent-platform        # wherever the repository sits; any path works
 DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # admit the control plane (example address)
 ```

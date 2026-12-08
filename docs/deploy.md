@@ -31,7 +31,7 @@ orchestrator.mjs ──HTTP+Bearer──▶ :8800        nodes/mac/agent.mjs
 把仓库放到 Mac 上，然后：
 
 ```bash
-git clone https://github.com/<you>/agent-platform.git ~/src/agent-platform
+git clone https://github.com/shuao-pro/agent-platform-public.git ~/src/agent-platform
 cd ~/src/agent-platform        # 仓库所在位置，任意路径都可以
 DSH_GATEWAY_ALLOW=192.168.1.1 ./deploy/mac/install.sh   # 放行控制面（示例地址）
 ```

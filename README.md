@@ -3,6 +3,7 @@
 
 [![node](https://img.shields.io/badge/node-%E2%89%A524-3c873a)](https://nodejs.org)
 [![version](https://img.shields.io/badge/version-2.0.0-2563eb)](./package.json)
+[![ci](https://github.com/shuao-pro/agent-platform-public/actions/workflows/ci.yml/badge.svg)](https://github.com/shuao-pro/agent-platform-public/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-6b7280)](./LICENSE)
 [![runtime deps](https://img.shields.io/badge/runtime%20deps-0-success)](./package.json)
 
