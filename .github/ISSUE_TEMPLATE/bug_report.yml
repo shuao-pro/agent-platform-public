@@ -1,0 +1,52 @@
+name: Bug 报告
+description: 行为与预期不符
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        安全问题**不要**走这里，请按 [SECURITY.md](../../SECURITY.md) 的私密通道报告。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 实际现象与预期现象的对比。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 命令、计划文件名、平台（Windows / macOS）、Node 版本。
+      placeholder: |
+        1. node bin/ap.mjs run <plan>
+        2. ...
+      render: bash
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 台账片段
+      description: 相关的 stdout、`runtime/state/*.json` 或节点日志。删掉 token 与内网地址。
+      render: text
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / commit
+      placeholder: 2.0.0 或 commit sha
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台
+      multiple: true
+      options:
+        - Windows（控制面）
+        - macOS（执行节点）
+        - Linux
+    validations:
+      required: true

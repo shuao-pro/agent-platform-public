@@ -1,0 +1,29 @@
+# 依赖更新。
+#
+# 运行时依赖恒为 0，所以真正有意义的两类是：
+#   - GitHub Actions：版本固定在 workflow 里，安全更新需要有人推；
+#   - npm：目前没有 dependencies，但 devDependencies / 未来的工具链要能跟上。
+# 两者都按月批量更新，避免每条小版本各开一个 PR 把人淹没。
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+    groups:
+      dev-tools:
+        patterns: ['*']
+        dependency-type: development

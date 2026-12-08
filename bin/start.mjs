@@ -284,21 +284,31 @@ async function startPlan(base, token, name) {
 /**
  * 关控制台并退出。
  *
- * 为什么要显式 exit：控制台里有一个 1 秒的台账轮询定时器，server.close() 之后
- * 事件循环并不会自己空下来 —— 只 return 的话进程会「服务已经关了但窗口不回来」。
- * 所以等 close 完成就 exit，并给它一个上限（close 卡住时也照走）。
+ * 不在 close 完成的当下就 `process.exit()`：那一刻可能还有 keep-alive 连接
+ * 或 stdout 在收尾，Windows 上会在 libuv 里撞上「async handle 已在关闭」的断言
+ * （退出码 0xC0000409）。只要响应头稍有变化就会稳定复现，所以这里改成：
+ *   - close 完成后先设 exitCode，把收尾交给事件循环自己排空；
+ *   - 同时留一个**被引用**的看门狗：万一还有不肯结束的句柄，5 秒后强制退出。
+ * 正常情况下进程在收尾后自己退出，看门狗根本不触发。
  */
 function shutdown(app, code, closeLog) {
-  const done = () => {
+  let exited = false;
+  const done = (hardExit) => {
+    if (exited) return;
+    exited = true;
     if (closeLog) closeLog();
-    process.exit(code);
+    if (hardExit) process.exit(code);
+    else process.exitCode = code;
   };
-  const guard = setTimeout(done, 5000);
-  if (guard.unref) guard.unref();
+  const guard = setTimeout(() => done(true), 5000);
+  const settle = () => {
+    clearTimeout(guard);
+    done(false);
+  };
   try {
-    Promise.resolve(app.close()).then(done, done);
+    Promise.resolve(app.close()).then(settle, settle);
   } catch {
-    done();
+    settle();
   }
 }
 

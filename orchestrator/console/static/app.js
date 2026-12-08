@@ -108,19 +108,22 @@ function applyStatic() {
 }
 
 // 语言切换后按当前 state 重画整套界面：静态骨架 + 所有动态区块。
+// 文案是绘制结果的一部分，所以这里清空签名与布局缓存，强制全量重绘。
 function rerender() {
+  paint.sig.clear();
+  dagLayout.key = '';
   applyStatic();
   renderNode(state.nodeInfo);
   renderMeta();
-  renderRail();
+  renderRail(true);
   renderHead();
-  renderStats();
-  renderDag();
-  renderReadout();
-  renderTasks();
-  renderDock();
+  renderStats(true);
+  renderDag(true);
+  renderReadout(true);
+  renderTasks(true);
+  renderDock(true);
   renderLive();
-  renderDrawer();
+  renderDrawer(true);
 }
 
 const TOKEN = new URLSearchParams(location.search).get('token') || '';
@@ -160,6 +163,12 @@ const state = {
   nodeInfo: null,
   refreshing: false,
   live: 'idle',
+  // 详情/日志请求的序号：切计划时旧请求可能晚到，晚到的一律丢弃，
+  // 否则会把上一个计划的表格画进当前计划的标题下。
+  detailSeq: 0,
+  logSeqReq: 0,
+  plansAt: 0,
+  nodeAt: 0,
 };
 
 // ── 工具 ───────────────────────────────────────────────
@@ -233,6 +242,18 @@ function chip(st) {
   return '<span class="chip ' + s.cls + '">' + esc(s.label) + '</span>';
 }
 
+// ── 重绘节流 ───────────────────────────────────────────
+// SSE 每秒可能推多条事件，而一次事件往往只改一个字段。这里给每个区块记一份
+// 「上次绘制时的输入签名」，输入没变就跳过整段 innerHTML 重建。
+// force=true（切语言、切计划）时无条件重绘：文案与布局缓存由调用方清空。
+const paint = { sig: new Map() };
+function unchanged(key, value) {
+  const s = JSON.stringify(value);
+  if (paint.sig.get(key) === s) return true;
+  paint.sig.set(key, s);
+  return false;
+}
+
 // ── 启动 ───────────────────────────────────────────────
 async function boot() {
   applyStatic();
@@ -252,7 +273,12 @@ async function boot() {
   refreshNode();
 }
 
-async function loadPlans() {
+async function loadPlans(force) {
+  // 同一批 SSE 事件可能连推多条 plans：250ms 内合并成一次请求。
+  // 用户点「刷新」或首次加载时用 force 绕过合并。
+  const now = Date.now();
+  if (!force && now - state.plansAt < 250) return;
+  state.plansAt = now;
   try {
     const data = await api('/api/plans');
     state.plans = data.plans || [];
@@ -300,6 +326,10 @@ function renderNode(node) {
 }
 
 async function refreshNode() {
+  // health 心跳与 node.status 可能同时到：1 秒内只问一次。
+  const now = Date.now();
+  if (now - state.nodeAt < 1000) return;
+  state.nodeAt = now;
   try {
     const node = await api('/api/node');
     state.nodeInfo = node;
@@ -321,8 +351,11 @@ async function selectPlan(id) {
   state.artifacts = null;
   state.preview = null;
   state.detail = null;
+  // 换了计划，上一份渲染签名与 DAG 布局都不再成立。
+  paint.sig.clear();
+  dagLayout.key = '';
   closeDrawer();
-  renderRail();
+  renderRail(true);
   const u = new URL(location.href);
   u.searchParams.set('plan', id);
   history.replaceState(null, '', u.toString());
@@ -333,9 +366,14 @@ async function selectPlan(id) {
 }
 
 async function loadDetail() {
-  if (!state.planId) return;
+  const planId = state.planId;
+  if (!planId) return;
+  const seq = ++state.detailSeq;
   try {
-    state.detail = await api('/api/plan/' + encodeURIComponent(state.planId));
+    const detail = await api('/api/plan/' + encodeURIComponent(planId));
+    // 期间切了计划，或已有更新的请求：这份结果已经过期，丢弃。
+    if (seq !== state.detailSeq || planId !== state.planId) return;
+    state.detail = detail;
     renderHead();
     renderStats();
     renderDag();
@@ -343,14 +381,18 @@ async function loadDetail() {
     renderTasks();
     renderDrawer();
   } catch (err) {
+    if (seq !== state.detailSeq || planId !== state.planId) return;
     toast(t('读取计划详情失败：', 'Failed to read plan detail: ') + err.message, 'bad');
   }
 }
 
 async function loadLog() {
-  if (!state.planId) return;
+  const planId = state.planId;
+  if (!planId) return;
+  const seq = ++state.logSeqReq;
   try {
-    const data = await api('/api/plan/' + encodeURIComponent(state.planId) + '/log?since=0');
+    const data = await api('/api/plan/' + encodeURIComponent(planId) + '/log?since=0');
+    if (seq !== state.logSeqReq || planId !== state.planId) return;
     state.logLines = data.lines || [];
     state.logSeq = data.last_seq || 0;
     renderLog();
@@ -386,7 +428,8 @@ async function loadArtifacts() {
 }
 
 // ── 渲染：左栏 ─────────────────────────────────────────
-function renderRail() {
+function renderRail(force) {
+  if (!force && unchanged('rail', [state.planId, state.plans])) return;
   $('#plan-count').textContent = String(state.plans.length);
   const list = $('#plan-list');
   if (!state.plans.length) {
@@ -433,7 +476,11 @@ function renderHead() {
     return;
   }
   $('#plan-title').textContent = d.plan.id;
-  const rel = d.plan.file.replace(state.meta && state.meta.plans_dir ? state.meta.plans_dir + '\\' : '', '');
+  // 路径分隔符随平台变化：控制面可能在 Windows（\）也可能在 mac/Linux（/），
+  // 只按一种分隔符剥前缀，另一种平台下会把绝对路径整条显示出来。
+  const dir = state.meta && state.meta.plans_dir;
+  let rel = d.plan.file || '';
+  if (dir && rel.startsWith(dir)) rel = rel.slice(dir.length).replace(/^[\\/]+/, '');
   $('#plan-sub').textContent = rel + ' · ' + d.plan.tasks + t(' 任务 · 并发 ', ' tasks · concurrency ') + d.plan.max_concurrency + (d.plan.max_runtime_s ? t(' · 预算 ', ' · budget ') + fmtMs(d.plan.max_runtime_s * 1000) : '');
   const runBtn = $('#btn-run');
   const stopBtn = $('#btn-stop');
@@ -442,9 +489,10 @@ function renderHead() {
   runBtn.title = state.meta && state.meta.allow_run ? t('启动 orchestrator.mjs run', 'Start orchestrator.mjs run') : t('当前监听地址不允许运行计划', 'Running plans is not allowed from this listen address');
 }
 
-function renderStats() {
+function renderStats(force) {
   const d = state.detail;
   const box = $('#stats');
+  if (!force && unchanged('stats', d ? [d.progress, d.counts] : null)) return;
   if (!d) {
     box.innerHTML = '';
     return;
@@ -476,6 +524,18 @@ function renderStats() {
 }
 
 // ── 渲染：DAG ──────────────────────────────────────────
+// 布局只取决于「任务 id + 依赖」，与状态无关。运行中每秒刷新时状态在变，
+// 但布局不变，缓存下来就不必每帧重算 rank 与坐标。
+let dagLayout = { key: '', value: null };
+
+function layoutFor(tasks) {
+  const key = tasks.map((x) => x.id + ':' + (x.depends_on || []).join(',')).join('|');
+  if (dagLayout.key === key && dagLayout.value) return dagLayout.value;
+  const value = layoutDag(tasks);
+  dagLayout = { key, value };
+  return value;
+}
+
 function layoutDag(tasks) {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   const rank = new Map();
@@ -517,15 +577,16 @@ function layoutDag(tasks) {
   return { pos, width, height, W, H, cols };
 }
 
-function renderDag() {
+function renderDag(force) {
   const d = state.detail;
   const box = $('#dag');
+  if (!force && unchanged('dag', d ? [d.tasks, (d.critical_path && d.critical_path.chain) || []] : null)) return;
   if (!d || !d.tasks.length) {
     box.innerHTML = t('<div class="empty">没有可绘制的任务</div>', '<div class="empty">No tasks to draw</div>');
     $('#dag-legend').innerHTML = '';
     return;
   }
-  const L = layoutDag(d.tasks);
+  const L = layoutFor(d.tasks);
   const byId = new Map(d.tasks.map((task) => [task.id, task]));
   const cpSet = new Set((d.critical_path && d.critical_path.chain) || []);
   const svg = [];
@@ -573,9 +634,10 @@ function renderDag() {
 }
 
 // ── 渲染：读数 ─────────────────────────────────────────
-function renderReadout() {
+function renderReadout(force) {
   const d = state.detail;
   const box = $('#readout');
+  if (!force && unchanged('readout', d ? [d.stats, d.critical_path, d.diagnosis, d.ledger, d.run, d.plan.tasks, d.progress.final] : null)) return;
   if (!d) {
     box.innerHTML = '';
     return;
@@ -618,9 +680,17 @@ function taskNote(task) {
   return { text: '', cls: '' };
 }
 
-function renderTasks() {
+function renderTasks(force) {
   const d = state.detail;
   const body = $('#task-rows');
+  // 失联/退避的备注里带「已经多久」，每秒都在变；这类计划才把秒级时间放进签名，
+  // 其余计划不必为了一个不变的备注每秒重画整张表。
+  const timeSensitive = !!d && d.tasks.some((x) => x.status === 'suspect' || (x.status === 'pending' && x.next_attempt_at));
+  const sig = d
+    ? [state.selected, timeSensitive ? Math.floor(Date.now() / 1000) : 0,
+        d.tasks.map((x) => [x.id, x.status, x.attempts, x.elapsed_ms, x.error, x.validation, x.suspect_reason, x.worktree && x.worktree.branch])]
+    : null;
+  if (!force && unchanged('tasks', sig)) return;
   if (!d) {
     body.innerHTML = '';
     return;
@@ -746,7 +816,7 @@ function closeDrawer() {
   renderTasks();
 }
 
-function renderDrawer() {
+function renderDrawer(force) {
   const drawer = $('#drawer');
   const d = state.detail;
   if (!drawer) return;
@@ -759,6 +829,7 @@ function renderDrawer() {
     drawer.hidden = true;
     return;
   }
+  if (!force && unchanged('drawer', [state.selected, task])) return;
   drawer.hidden = false;
   $('#drawer-title').innerHTML = '<span class="tid">' + esc(task.id) + '</span> &nbsp;' + chip(task.status);
   const blocks = [];
@@ -816,7 +887,7 @@ function wireEvents() {
   });
 
   bind('#btn-refresh', 'click', async () => {
-    await loadPlans();
+    await loadPlans(true);
     await loadDetail();
     await loadLog();
     if (state.tab === 'timeline') { state.timeline = null; await loadTimeline(); }
@@ -891,6 +962,7 @@ async function previewArtifact(relPath) {
   try {
     const url = '/api/plan/' + encodeURIComponent(state.planId) + '/artifact?path=' + encodeURIComponent(relPath) + (TOKEN ? '&token=' + encodeURIComponent(TOKEN) : '');
     const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
     const ct = res.headers.get('Content-Type') || '';
     if (ct.indexOf('application/octet-stream') >= 0) {
       state.preview = { path: relPath, binary: true, text: t('（二进制文件，已通过下载返回）', '(Binary file, returned as a download)') };

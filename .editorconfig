@@ -1,0 +1,24 @@
+# 编辑器默认值：仓库里 .mjs / .json / .md 统一 LF、UTF-8、2 空格。
+# 行尾换行与去尾随空格由 .gitattributes + 各编辑器共同保证；这里只是把默认值
+# 显式写下来，省得每台机器各自猜。
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# Markdown 的行尾两个空格是有意义的换行，不要被编辑器删掉。
+[*.md]
+trim_trailing_whitespace = false
+
+# Windows 批处理必须 CRLF，否则某些 cmd 版本会解析失败。
+[*.{cmd,bat}]
+end_of_line = crlf
+
+[Makefile]
+indent_style = tab
