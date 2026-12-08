@@ -31,6 +31,11 @@
       "default": false,
       "description": "谓词未满足（semantic 类）是否也重试。默认 false，遵循语义表。"
     },
+    "retry_on_suspect": {
+      "type": "boolean",
+      "default": false,
+      "description": "节点失联、预算用完之后：true = 重排（宁可重跑也不卡住，副作用可能翻倍）；默认 false = 请节点取消，取消不回来就 orphaned（不知道，不冒充失败）。"
+    },
     "tasks": {
       "type": "array",
       "items": {

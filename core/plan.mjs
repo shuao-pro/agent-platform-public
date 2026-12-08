@@ -19,7 +19,10 @@ export const WIN_MARKERS = [
   '\\users\\', '.exe', 'dsh.cmd',
 ];
 
-export const TERMINAL_STATUS = new Set(['completed', 'failed', 'cancelled']);
+// orphaned 是第四个终态：失联超预算、连取消都要不回来。它必须能收尾（否则计划
+// 永远挂到墙钟预算用完），又不能写成 failed（failed 声称我们知道了结果，而我们并不知道）。
+// 两者的区别在于：failed 是「它坏了」，orphaned 是「我们不知道，且无法再知道」。
+export const TERMINAL_STATUS = new Set(['completed', 'failed', 'cancelled', 'orphaned']);
 export const LOCAL_RUNTIMES = new Set(['local_dsh', 'local_shell']);
 
 /** 读计划文件，顺带做旧字段兼容（id -> task_id）。 */
@@ -138,7 +141,7 @@ export function blockedReason(tasks, state) {
     for (const d of s.depends_on || []) {
       const ds = state.tasks[d];
       if (!ds) return 'unknown dependency ' + d + ' for ' + t.id;
-      if (ds.status === 'failed' || ds.status === 'cancelled') {
+      if (ds.status === 'failed' || ds.status === 'cancelled' || ds.status === 'orphaned') {
         return 'dependency ' + d + ' ended ' + ds.status + ' for ' + t.id;
       }
     }
@@ -217,6 +220,8 @@ export function runStats(tasks, state, now = Date.now()) {
   const retries = rows.filter((r) => (r.s.attempts || 0) > 1).map((r) => r.id + ' x' + r.s.attempts);
   const failures = rows.filter((r) => r.s.status === 'failed');
   const cancelled = rows.filter((r) => r.s.status === 'cancelled');
+  // orphaned 单列一类：它既不是失败（不知道结果），也不是取消（我们有主动去停）。
+  const orphaned = rows.filter((r) => r.s.status === 'orphaned');
   const final = rows.length > 0 && rows.every((r) => TERMINAL_STATUS.has(r.s.status));
   return {
     wall_ms: wallMs,
@@ -229,6 +234,7 @@ export function runStats(tasks, state, now = Date.now()) {
     retriesAny: retries.length > 0,
     failures,
     cancelled,
+    orphaned,
     isolated: rows.filter((r) => r.s.worktree),
   };
 }

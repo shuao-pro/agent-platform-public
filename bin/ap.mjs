@@ -149,13 +149,15 @@ function planRows() {
 
 function countsText(c, total) {
   if (!c) return t('未跑', 'not run');
-  const done = (c.completed || 0) + (c.failed || 0) + (c.cancelled || 0);
+  // orphaned 也是终态（不知道结果），算进「已收尾」，否则会永远显示 2/3。
+  const done = (c.completed || 0) + (c.failed || 0) + (c.cancelled || 0) + (c.orphaned || 0);
   const bits = [done + '/' + total];
   if (c.running) bits.push(t('跑 ' + c.running, c.running + ' running'));
   if (c.verifying) bits.push(t('待验收 ' + c.verifying, c.verifying + ' verifying'));
   if (c.suspect) bits.push(t('失联 ' + c.suspect, c.suspect + ' suspect'));
   if (c.failed) bits.push(t('失败 ' + c.failed, c.failed + ' failed'));
   if (c.cancelled) bits.push(t('取消 ' + c.cancelled, c.cancelled + ' cancelled'));
+  if (c.orphaned) bits.push(t('未知 ' + c.orphaned, c.orphaned + ' orphaned'));
   return bits.join(' · ');
 }
 

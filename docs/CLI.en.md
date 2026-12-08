@@ -485,6 +485,10 @@ Delegated commands pass their exit codes through unchanged — that is what lets
 | `CONSOLE_ALLOW_RUN` | When `0`, the console is read-only (it becomes read-only automatically when listening on a non-loopback address) |
 | `CONSOLE_GW_TIMEOUT_MS` / `CONSOLE_GW_HEALTH_MS` | The console's two bounds when asking the node, in ms: normal requests default to 5000; the health probe defaults to 2000 |
 | `AP_LANG` | Output language `zh` / `en`, equivalent to adding `--lang en` to every command. Precedence: `--lang` > `AP_LANG` > `LC_ALL`/`LC_MESSAGES`/`LANG` > `zh` |
+| `ORCHESTRATOR_SUSPECT_POLICY` | What happens after contact is lost. `auto` (default) escalates on evidence: requeue when the node forgot the task, ask the node to cancel when the budget is spent, record `orphaned` when even cancellation cannot be delivered; `off` restores the old behaviour (mark suspect, wait forever) for A/B or "I want a human watching this plan" |
+| `ORCHESTRATOR_SUSPECT_AFTER_MS` | How long without a heartbeat counts as unreachable (default 45000). It only affects when suspicion starts, not the verdict; the heartbeat itself is node-side, `DSH_HEARTBEAT_MS` (default 10000) |
+| `ORCHESTRATOR_SUSPECT_GRACE_MS` / `ORCHESTRATOR_SUSPECT_MIN_MS` | The post-loss budget: `max(started + timeout_s + grace_ms, lost + min_ms)`, defaults 60000 / 300000. The later of the two constraints wins |
+| `ORCHESTRATOR_RECLAIM_RETRY_MS` / `ORCHESTRATOR_MAX_RECLAIM` | Retry interval (default 30000) and attempt cap (default 3) for asking the node to cancel; past that it records `orphaned` — unknown, never disguised as failure |
 | `CONSOLE_TOKEN` | When set, requires `?token=` or `X-Console-Token` |
 
 ## A common end-to-end flow

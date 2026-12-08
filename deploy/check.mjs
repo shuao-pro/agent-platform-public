@@ -168,7 +168,7 @@ if (submit.status === 200 && JSON.parse(submit.body || "{}").task_id) {
   while (Date.now() < deadline) {
     const r = await req(GW_URL + "/get_result?task_id=" + encodeURIComponent(id), { headers: { "X-DSH-Token": GW_TOKEN } });
     try { done = JSON.parse(r.body); } catch {}
-    if (done && ["completed", "failed", "cancelled"].includes(done.status)) break;
+    if (done && ["completed", "failed", "cancelled", "orphaned"].includes(done.status)) break;
     await new Promise((s) => setTimeout(s, 400));
   }
   const out = ((done && (done.result_text || done.result)) || "").trim().slice(0, 40);

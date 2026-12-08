@@ -134,6 +134,8 @@ const STATUS = {
   completed: { get label() { return t('完成', 'Done'); }, cls: 's-done', color: '#55d191' },
   failed: { get label() { return t('失败', 'Failed'); }, cls: 's-fail', color: '#ff8b88' },
   cancelled: { get label() { return t('取消', 'Cancelled'); }, cls: 's-cancel', color: '#e8a35c' },
+  // 失联超预算、连取消都要不回来：不知道它到底跑没跑完。既不写成失败，也不写成取消。
+  orphaned: { get label() { return t('未知', 'Unknown'); }, cls: 's-cancel', color: '#e8a35c' },
 };
 
 const state = {
@@ -457,6 +459,7 @@ function renderStats() {
   if (d.counts.suspect) bar.push('<i style="width:' + (d.counts.suspect / total) * 100 + '%;background:#f2b632"></i>');
   if (d.counts.failed) bar.push('<i style="width:' + (d.counts.failed / total) * 100 + '%;background:#ef5350"></i>');
   if (d.counts.cancelled) bar.push('<i style="width:' + (d.counts.cancelled / total) * 100 + '%;background:#e8a35c"></i>');
+  if (d.counts.orphaned) bar.push('<i style="width:' + (d.counts.orphaned / total) * 100 + '%;background:#8a6a3a"></i>');
   box.innerHTML =
     t('<div class="stat"><div class="stat-label">完成</div><div class="stat-value">', '<div class="stat"><div class="stat-label">Completed</div><div class="stat-value">') + pr.done + '/' + pr.total + '</div>' +
       '<div class="stacked">' + bar.join('') + '</div>' +
@@ -468,7 +471,8 @@ function renderStats() {
     t('<div class="stat"><div class="stat-label">失联</div><div class="stat-value" style="color:#f3c463">', '<div class="stat"><div class="stat-label">Suspect</div><div class="stat-value" style="color:#f3c463">') + pr.suspect + '</div>' +
       t('<div class="stat-foot">不知道 ≠ 失败</div></div>', '<div class="stat-foot">Unknown ≠ failure</div></div>') +
     t('<div class="stat"><div class="stat-label">异常</div><div class="stat-value" style="color:#ff8b88">', '<div class="stat"><div class="stat-label">Errors</div><div class="stat-value" style="color:#ff8b88">') + pr.bad + '</div>' +
-      t('<div class="stat-foot">失败 ', '<div class="stat-foot">Failed ') + (d.counts.failed || 0) + t(' · 取消 ', ' · Cancelled ') + (d.counts.cancelled || 0) + '</div></div>';
+      t('<div class="stat-foot">失败 ', '<div class="stat-foot">Failed ') + (d.counts.failed || 0) + t(' · 取消 ', ' · Cancelled ') + (d.counts.cancelled || 0) +
+      (d.counts.orphaned ? t(' · 未知 ', ' · Unknown ') + d.counts.orphaned : '') + '</div></div>';
 }
 
 // ── 渲染：DAG ──────────────────────────────────────────
@@ -599,6 +603,7 @@ function renderReadout() {
 // ── 渲染：任务表 ───────────────────────────────────────
 function taskNote(task) {
   if (task.status === 'failed') return { text: String(task.error || t('失败', 'Failed')).slice(0, 300), cls: 'bad' };
+  if (task.status === 'orphaned') return { text: String(task.error || t('不知道有没有跑完', "Don't know whether it finished")), cls: 'bad' };
   if (task.status === 'cancelled') return { text: t('上游失败后被取消（不是独立故障）', 'Cancelled after upstream failure (not an independent fault)'), cls: 'warn' };
   if (task.status === 'suspect') {
     const forS = task.suspect_since ? t(' · 已 ', ' · for ') + fmtMs(Date.now() - task.suspect_since) : '';

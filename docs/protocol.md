@@ -25,6 +25,7 @@ PENDING → QUEUED → RUNNING → (VERIFYING) → SUCCEEDED
                       │  ↘ SUSPECT（心跳丢失，不等于失败）
                       ↘ FAILED → RETRYING → QUEUED
 任意非终态 → CANCELLED
+任意非终态 → ORPHANED（失联超预算且取消也要不回来：不知道，不冒充失败）
 ```
 
 ### VERIFYING 是两个所有者
@@ -45,6 +46,25 @@ PENDING → QUEUED → RUNNING → (VERIFYING) → SUCCEEDED
 - 重复回写不翻案：节点对非 `verifying` 的任务返回 `already_resolved`。
 
 对应事件：`task.verifying`（节点发，负载含 `duration_ms` / `awaiting:"control"`）与随后的 `task.completed` / `task.failed`（含 `verified:true` / `reason`）。
+
+## 失联之后怎么办（升级阶梯）
+
+失联不等于失败：活可能还在节点上跑，重试等于把同一份副作用再放一遍。但「无限等」也不行——节点失联就没人推进，计划会一直挂到墙钟预算用完，而「挂到超时」既不是完成也不是失败。所以升级由**证据**触发，不由心情触发。阶梯定义在 `semantics.json` 的 `suspect_policy`，判定在 `orchestrator/lease.mjs` 的纯函数 `decideSuspect`：
+
+| 证据 | 动作 | 为什么 |
+| --- | --- | --- |
+| 节点答 `404 task_not_found` | **requeue** | 没有执行就没有副作用在跑。这是唯一不需要等到预算的路径，因为节点自己作证 |
+| 未到预算（见下） | **wait** | 节点的 runtime 会按 `timeout_s` 杀进程，到点之前「它可能还在跑」是合法假设 |
+| 到预算，且计划/任务写了 `retry_on_suspect: true` | **requeue** | 写计划的人显式选择了「宁可重跑也不卡住」。这是唯一默认之外会重放副作用的分支，必须显式声明 |
+| 到预算（默认） | **reclaim** | `POST /cancel_task` 请节点停掉。取消是幂等的，而且取消成功之后状态就是**已知**的（是我们停的），比继续猜诚实 |
+| 取消也要不回来 | **orphaned** | 照实记「不知道」。绝不写 `failed`——failed 声称我们知道了结果 |
+
+预算 = `max(这次执行开始 + timeout_s + grace_ms, 失联时刻 + min_ms)`，默认 `grace_ms=60000`、`min_ms=300000`。两个约束取较晚的那个：小 `timeout_s` 不会导致秒取消，大 `timeout_s` 也不会让人干等。算不出预算（不知道何时开始、何时失联）就永远等，不猜。
+
+- `ORCHESTRATOR_SUSPECT_POLICY=off` 退回旧行为（只标 `suspect`，永远等），用于 A/B 对比与「这条计划我就是要人盯着」。
+- 节点说「它早就结束了」（`already_terminal`）时不是 orphaned：把结果取回来走正常验收（`adoptTerminal`）。
+- 每一次升级都写进台账的 `suspect_policy` 流水（动作、原因、细节、失联时长），界面与日志说同一句话。
+- `orphaned` 是终态，与 `failed` / `cancelled` 一样挡住下游——依赖一颗「不知道有没有跑完」的种子往下跑是没有意义的。
 
 ## 事件传输
 

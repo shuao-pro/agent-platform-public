@@ -66,9 +66,17 @@
       "next": [
         "running",
         "failed",
-        "queued"
+        "queued",
+        "cancelled",
+        "orphaned"
       ],
-      "meaning": "心跳丢失，可恢复态；不等于失败"
+      "meaning": "心跳丢失，可恢复态；不等于失败。超预算后按 suspect 策略升级（见 lease.suspect_policy）"
+    },
+    "orphaned": {
+      "terminal": true,
+      "owner": "control",
+      "next": [],
+      "meaning": "失联超预算且连取消都要不回来：我们不知道它有没有跑完。不能写 failed（那是「已知坏了」）"
     }
   },
   "event_types": [
@@ -169,6 +177,23 @@
     "ttl_ms": 60000,
     "heartbeat_ms": 10000,
     "suspect_after_ms": 45000,
-    "note": "节点每 heartbeat_ms 续一次租，ttl 必须显著大于心跳间隔，否则网络抖一下就误判。控制面连续 suspect_after_ms 拿不到活心跳就把任务标成 suspect —— 失联不等于失败：活还在节点上跑，恢复后接着等，绝不重试（重试等于把同一份副作用再放一遍）。两个数都从这里读，两端不许各写一份。"
+    "note": "节点每 heartbeat_ms 续一次租，ttl 必须显著大于心跳间隔，否则网络抖一下就误判。控制面连续 suspect_after_ms 拿不到活心跳就把任务标成 suspect —— 失联不等于失败：活还在节点上跑，恢复后接着等，绝不重试（重试等于把同一份副作用再放一遍）。两个数都从这里读，两端不许各写一份。 超预算之后怎么办由控制面的 suspect_policy 决定：节点答 task_not_found → 重排（没有执行就没有副作用）；到 timeout_s+grace 且「不知道」至少 min_ms → 请节点取消（取消成功则状态已知）；取消也要不到 → orphaned（不知道，不冒充失败）。计划/任务可写 retry_on_suspect:true 显式选择「宁可重跑也不卡住」。"
+  },
+  "suspect_policy": {
+    "ladder": [
+      "wait",
+      "requeue",
+      "reclaim",
+      "orphan"
+    ],
+    "requeue_on": "node answers task_not_found (no execution, no side effects to duplicate)",
+    "requeue_on_budget": "plan/task declares retry_on_suspect:true",
+    "reclaim_on": "now >= started_at + timeout_s + grace_ms, and now >= suspect_since + min_ms",
+    "orphan_on": "reclaim failed (node unreachable beyond budget)",
+    "defaults": {
+      "grace_ms": 60000,
+      "min_ms": 300000
+    },
+    "note": "判定只在 orchestrator/lease.mjs 一处实现（纯函数 decideSuspect），编排器不许自己拿时间戳比阈值。"
   }
 }

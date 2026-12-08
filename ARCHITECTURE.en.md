@@ -69,6 +69,22 @@ Two hard constraints (R12 / R13):
 1. Leases are minted only by nodes — the control plane "judges", the node "proves it is still alive", and the duties must not be mixed.
 2. `suspect` enters no terminal set — otherwise "unknown" is taken for "finished" and the ledger is no longer trustworthy.
 
+### The escalation ladder after losing contact
+
+What happens after `suspect` used to be a blank: the script waited forever until the plan's wall clock ran out, and a human had to read `observe` to find out. There is now a default answer, but it is not "a timeout means failure" — that would replay side effects.
+
+| Evidence | Action | Who decides |
+| --- | --- | --- |
+| The node answers `404 task_not_found` | Requeue immediately | The node is the witness; the control plane executes |
+| Budget not reached | Wait | The pure function `decideSuspect`, no side effects |
+| Budget reached + `retry_on_suspect:true` | Requeue (replays side effects) | **Whoever wrote the plan** must declare it |
+| Budget reached (default) | Ask the node to cancel → `cancelled` | Control plane; cancellation is idempotent, so the state is "known" again |
+| Cancellation cannot be delivered either | `orphaned` | Control plane records "unknown" truthfully, never `failed` |
+
+Budget = `max(started + timeout_s + grace_ms, lost + min_ms)`. Judgment is separate from execution: `decideSuspect` in `orchestrator/lease.mjs` is a pure function (given evidence it only produces a conclusion; 27 assertions in `test/lease.mjs` pin it down), while actually sending requests, writing the ledger and computing backoff all live in `orchestrator.mjs`. That makes "when do we act" unit-testable, and "what the world looks like after we act" is pinned end-to-end by the four fake-node scenarios in `test/suspect-policy-e2e.mjs`.
+
+`orphaned` is a new terminal state: like `failed` / `cancelled` it blocks downstream tasks, but the semantics differ — failed claims we know the outcome, orphaned only says we do not. Plan settlement therefore changed from "is there any failed task" to "is every task completed": previously a plan that timed out, or whose tasks were all cancelled, still printed SUCCEEDED, which treated "did not finish" as a pass.
+
 ## 1.48 Who owns worktree isolation
 
 This answers "when two concurrent tasks edit the same file, where did whose change go". Isolation solves only "not overwriting each other", not "merging" — merging is a human decision.
@@ -336,7 +352,7 @@ L1  poll /get_result → Validator judges expect/expect_regex ("finished running
 
 ## 6. How boundaries are verified
 
-`protocol/check-boundaries.mjs` compiles the 36 rules of `boundaries.json` into 459 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
+`protocol/check-boundaries.mjs` compiles the 36 rules of `boundaries.json` into 463 assertions (supporting `a{b,c}d` expansion, directory recursion, `must: present|absent`), and exits non-zero on failure.
 
 | Rule | What the assertion checks |
 |------|---------|
@@ -390,6 +406,6 @@ R4 was once written as absent ("must not inline the four-class list"), and the s
 - **Worktrees are not reclaimed automatically**: the directory is still there after the task ends (deleting the directory and losing the branch's commits is worse), so collect it manually with `cli.mjs worktree <task> --remove` or `listOwn`+prune.
 - **A re-run does not inherit the previous execution parameters**: the same `task_id` is reused across plans (it is normal for two plans to both have `verify`), and the node resets fields such as `cwd` to "the values of this request", never carrying over the previous row. This once caused "the file is clearly there, yet `test -f` stably exits 1".
 - **`run` resumes by default rather than starting over**: tasks already terminal in the ledger `runtime/state/<plan_id>.json` are not executed again (reconnect recovery relies on it); to start over, delete the ledger or point `--state` at another directory.
-- **`suspect` only judges, it does not act**: there is no policy "mark failed after N minutes unreachable" and no automatic cancellation; for now a human looks at `observe` and decides. This is intentional — declaring death automatically is more dangerous than waiting when side effects are unknown.
+- **`suspect` now has a default disposition, but it is not "a timeout means failed"**: by default it escalates on evidence (forgotten → requeue, budget spent → ask the node to cancel, cancellation undeliverable → `orphaned`), see 1.47. There is still no policy "mark `failed` after N minutes unreachable" — `failed` claims we know the outcome, which does not hold while side effects are unknown. Use `ORCHESTRATOR_SUSPECT_POLICY=off` to go back to pure human observation.
 - **TLS is optional but mandatory once declared**: 8800 and 8767 can serve HTTPS (generate a local CA with `deploy/certs.mjs`), and `DSH_TLS_REQUIRE=1` fails immediately when the certificate is missing. The default is still plaintext HTTP limited to loopback — because a default configuration should not decide whom to trust on your behalf.
 - **The Planner is deliberately not done**: given the user's repositioning of the scheduling layer (multi-task progress, artifact transfer, log analysis), automatic decomposition and re-planning are out of this layer's scope.

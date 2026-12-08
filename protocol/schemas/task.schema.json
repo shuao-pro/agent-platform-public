@@ -84,6 +84,11 @@
       "type": "boolean",
       "default": false
     },
+    "retry_on_suspect": {
+      "type": "boolean",
+      "default": false,
+      "description": "节点失联后是否允许重排（会重放副作用）。省略时跟随计划的同名声明。"
+    },
     "isolate": {
       "type": "boolean",
       "default": false,

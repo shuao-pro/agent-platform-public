@@ -309,7 +309,7 @@ export class Platform {
       if (signal && signal.aborted) throw new SdkError('aborted while waiting for ' + taskId, { code: 'aborted' });
       last = await this.task(taskId);
       const st = last && last.status;
-      if (['completed', 'failed', 'cancelled'].includes(st)) {
+      if (['completed', 'failed', 'cancelled', 'orphaned'].includes(st)) {
         return { status: st, task: last, result: await this.result(taskId) };
       }
       if (Date.now() - t0 >= timeoutMs) {

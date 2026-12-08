@@ -471,6 +471,10 @@ ap test lease
 | `CONSOLE_HOST` / `CONSOLE_PORT` | 控制台监听地址与端口，默认 `127.0.0.1:8790` |
 | `CONSOLE_ALLOW_RUN` | `0` 时控制台只读（监听非回环地址时会自动只读） |
 | `CONSOLE_GW_TIMEOUT_MS` / `CONSOLE_GW_HEALTH_MS` | 控制台问节点的两次上限（毫秒）：前者是常态请求，默认 5000；后者是探活，默认 2000 |
+| `ORCHESTRATOR_SUSPECT_POLICY` | 失联之后怎么办。`auto`（默认）按证据升级：节点忘了任务就重排、到预算就请节点取消、取消也要不回来记 `orphaned`；`off` 退回旧行为（只标失联、永远等），用于 A/B 或「这条计划我就是要人盯着」 |
+| `ORCHESTRATOR_SUSPECT_AFTER_MS` | 多久没心跳算失联，默认 45000。只影响「什么时候开始怀疑」，不影响判定；心跳本身在节点侧，是 `DSH_HEARTBEAT_MS`（默认 10000） |
+| `ORCHESTRATOR_SUSPECT_GRACE_MS` / `ORCHESTRATOR_SUSPECT_MIN_MS` | 失联后的预算：`max(开始 + timeout_s + grace_ms, 失联 + min_ms)`，默认 60000 / 300000。两个约束取较晚的那个 |
+| `ORCHESTRATOR_RECLAIM_RETRY_MS` / `ORCHESTRATOR_MAX_RECLAIM` | 请节点取消的重试间隔（默认 30000）与最多试几次（默认 3）；超了记 `orphaned` —— 不知道，不冒充失败 |
 | `CONSOLE_TOKEN` | 设了就要求 `?token=` 或 `X-Console-Token` |
 
 ## 一条常见的完整流程

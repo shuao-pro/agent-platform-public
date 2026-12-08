@@ -198,13 +198,13 @@ Fields are closed-validated by `protocol/schemas/plan.schema.json`; a wrong fiel
 ## Verification Baseline
 
 ```bash
-node protocol/check-boundaries.mjs   # 459 assertions
+node protocol/check-boundaries.mjs   # 463 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS (really runs one cross-machine task)
 ```
 
-Twenty-seven regression suites in total (`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …); after changing the protocol / control plane / node they must all be green. CI runs twenty-six of them; `selfcheck` and `deploy/check.mjs` are run manually, and the latter needs a real Mac node.
+Twenty-eight regression suites in total (`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …); after changing the protocol / control plane / node they must all be green. CI runs twenty-seven of them; `selfcheck` and `deploy/check.mjs` are run manually, and the latter needs a real Mac node.
 
 ## Language
 

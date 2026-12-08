@@ -61,7 +61,7 @@ async function wait() {
       console.log('[' + ((Date.now() - t0) / 1000).toFixed(1) + 's] status=' + st);
       last = st;
     }
-    if (['completed', 'failed', 'cancelled'].includes(st)) {
+    if (['completed', 'failed', 'cancelled', 'orphaned'].includes(st)) {
       const res = await gw.getResult(taskId);
       console.log('RESULT status=' + res.status + ' duration_ms=' + res.duration_ms);
       console.log('TEXT: ' + String(res.text || '').slice(0, 600));
@@ -118,7 +118,7 @@ async function accept() {
     for (const id of [s1.task_id, s2.task_id]) {
       if (done[id]) continue;
       const r = await gw.getTask(id);
-      if (['completed', 'failed', 'cancelled'].includes(r.status)) done[id] = r;
+      if (['completed', 'failed', 'cancelled', 'orphaned'].includes(r.status)) done[id] = r;
     }
     await delay(400);
   }

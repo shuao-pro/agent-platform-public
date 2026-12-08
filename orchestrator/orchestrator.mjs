@@ -29,13 +29,17 @@ import { runLocalAcp } from '../nodes/win/local-dsh.mjs';
 import { createWorktree } from '../core/worktree.mjs';
 import { loadRegistry, selectAgent, usesAgent } from '../core/agents.mjs';
 import { connectEvents } from './events.mjs';
-import { assessContact, describeSuspect, SUSPECT_AFTER_MS } from './lease.mjs';
+import { assessContact, describeSuspect, decideSuspect, describePolicy, SUSPECT_AFTER_MS, SUSPECT_POLICY } from './lease.mjs';
 
 const RETRY = semantics().retry;
 const MAX_ATTEMPTS = RETRY.max_attempts;
 // 事件流可用时不必轮询：SAFETY_POLL 是「万一事件没到」的兜底，不是主路径。
 const POLL_MS = int('ORCHESTRATOR_POLL_MS', 700);
 const SAFETY_POLL_MS = int('ORCHESTRATOR_SAFETY_POLL_MS', 10000);
+// 失联升级的节奏：到预算后请节点取消，取消也要不回来时才 orphaned。
+// 重试用慢节奏（30s）—— 节点那边真挂着的时候，密集打网关只会让日志更乱。
+const RECLAIM_RETRY_MS = int('ORCHESTRATOR_RECLAIM_RETRY_MS', 30000);
+const MAX_RECLAIM = int('ORCHESTRATOR_MAX_RECLAIM', 3);
 const BRIDGE_SCRIPT = path.join(REPO, 'nodes', 'win', 'llm-bridge.mjs');
 const gw = clientFromEnv();
 
@@ -71,6 +75,9 @@ const tasks = loaded.tasks;
 const maxConcurrency = plan.max_concurrency || 4;
 // 谓词未满足属于 semantic（协议里不可重试），除非计划显式声明可重入。
 const retryOnValidation = plan.retry_on_validation === true;
+// 失联后是否允许「宁可重跑也不卡住」。默认 false：重跑会把副作用再放一遍，
+// 这个取舍必须由写计划的人显式做出来，不能由控制面替他决定。
+const retryOnSuspectPlan = plan.retry_on_suspect === true;
 
 // route:"auto" 在派发前一次性解析，之后 status/debug 看到的都是同一个答案。
 for (const t of tasks) {
@@ -409,8 +416,26 @@ function markSuspect(localId, info, s, contact) {
   s.status = 'suspect';
   s.suspect_since = info.suspectSince;
   s.suspect_reason = contact.reason;
+  // 让它自己变清楚，但不能无限等：把「下次该动手的最早时刻」先算出来写进日志，
+  // 人看日志就知道这是打算等，还是马上要取消（而不是「它怎么一直黄着」）。
+  const decision = decideSuspect({
+    contact,
+    task: tasks.find((t) => t.id === localId),
+    startedAt: s.started_at,
+    suspectSince: info.suspectSince,
+    retryOnSuspect: retryOnSuspectPlan || taskOf(localId).retry_on_suspect === true,
+  });
+  info.deadline = decision.deadline_ms;
   save();
-  log('suspect ' + localId + ' — ' + describeSuspect(contact) + '; still waiting (not a failure, no retry)');
+  // 两件事必须同时说清：失联不是失败（不会无故重跑），以及什么时候才会动手。
+  // 只说前者会变成「一直黄着没人管」，只说后者会让人以为它已经被判成坏了。
+  log('suspect ' + localId + ' — ' + describeSuspect(contact) + '; not a failure, no retry unless the plan opts in' +
+    (decision.deadline_ms ? '; policy ' + SUSPECT_POLICY + ', escalate after ' + new Date(decision.deadline_ms).toISOString() : '; policy ' + SUSPECT_POLICY + ', no deadline (waiting)'));
+}
+
+/** 台账 localId → 计划任务（找不到就返回空对象，绝不让判定因为查表失败而崩）。 */
+function taskOf(localId) {
+  return tasks.find((t) => t.id === localId) || {};
 }
 
 /** 重新联系上了：把「不知道」改回「在跑」。s 已经进终态时什么都不做。 */
@@ -419,6 +444,10 @@ function clearSuspect(localId, info, s) {
   const wasFor = Math.round((Date.now() - info.suspectSince) / 1000);
   info.suspectSince = null;
   info.suspectReason = null;
+  // 恢复之后取消尝试的计数必须归零：不然下次再失联时一上来就是第 3 次。
+  info.reclaimAt = 0;
+  info.reclaimTries = 0;
+  info.deadline = null;
   if (s.status === 'suspect') {
     s.status = 'running';
     s.suspect_since = null;
@@ -426,6 +455,155 @@ function clearSuspect(localId, info, s) {
     save();
     log('recovered ' + localId + ' — contact restored after ' + wasFor + 's suspect, still running');
   }
+}
+
+/** 这次失败是节点「答了话」，还是根本没连上？前者带 HTTP 状态码，后者是 status 0。 */
+function errIsNodeAnswer(err) {
+  return /^gateway \d{3}:/i.test(String((err && err.message) || ''));
+}
+
+/**
+ * 节点明确说「我没有这条任务」。
+ *
+ * 必须是 task_not_found，不能是 no_route —— 后者说明节点跑的是旧代码或地址配错，
+ * 那是配置问题，重排只会让它再失败一次，看不出真相。
+ */
+function errForgotten(err) {
+  const m = String((err && err.message) || '');
+  return /^gateway 404:/i.test(m) && /task_not_found/.test(m);
+}
+
+/** 台账里记一笔升级，界面与日志共用同一句话。 */
+function recordPolicy(s, action, decision) {
+  s.suspect_policy = Array.isArray(s.suspect_policy) ? s.suspect_policy : [];
+  // 同一个动作不要每个轮询都写一行：只写动作变化或距上次超过 30s 的那次。
+  const last = s.suspect_policy[s.suspect_policy.length - 1];
+  const at = Date.now();
+  if (last && last.action === action && last.reason === decision.reason && at - last.at < 30000) return false;
+  s.suspect_policy.push({ at, action, reason: decision.reason, detail: decision.detail || '', age_ms: decision.age_ms || 0 });
+  if (s.suspect_policy.length > 40) s.suspect_policy = s.suspect_policy.slice(-40);
+  return true;
+}
+
+/**
+ * 失联之后按阶梯动作。判定在 lease.mjs 的纯函数里，这里只负责执行与记账。
+ *
+ * 顺序不可换：先看「节点是不是根本没有这条任务」（有证据，重排安全），
+ * 再看「还在预算内吗」（等），最后才是取消/放弃。任何一步跳过都会变成
+ * 「没证据也敢重跑」或「永远挂着不结束」。
+ */
+async function applySuspectPolicy(localId, info, s, contact, evidence) {
+  const task = taskOf(localId);
+  const decision = decideSuspect({
+    contact,
+    task,
+    startedAt: s.started_at,
+    suspectSince: info.suspectSince,
+    evidence,
+    retryOnSuspect: retryOnSuspectPlan || task.retry_on_suspect === true,
+  });
+  if (decision.action === 'wait') {
+    // 只记一次，别把每个轮询都写成一行 —— 但第一次必须记：人要能看见
+    // 「现在在等，等到什么时候」，否则失联就变成没有任何输出了。
+    if (recordPolicy(s, 'wait', decision)) {
+      save();
+      log('suspect-policy ' + localId + ' -> wait (' + decision.reason + '): ' +
+        (decision.detail || 'waiting for evidence'));
+    }
+    return;
+  }
+
+  if (decision.action === 'requeue') {
+    const maxAttempts = task.max_attempts || MAX_ATTEMPTS;
+    if (s.attempts >= maxAttempts) {
+      // 节点反复忘记同一条任务：重排已经在空转，停下来照实说不知道。
+      endOrphaned(localId, info, s, decision, 'node forgot the task and attempts are exhausted');
+      return;
+    }
+    recordPolicy(s, 'requeue', decision);
+    inflight.delete(localId);
+    s.status = 'pending';
+    s.next_attempt_at = Date.now() + protoBackoff(s.attempts);
+    s.suspect_since = null;
+    s.suspect_reason = null;
+    s.gateway_task_id = null;
+    s.lease_token = null;
+    save();
+    log('suspect-policy ' + localId + ' -> requeue (' + decision.reason + '): ' +
+      (decision.detail || '') + '; retry in ' + protoBackoff(s.attempts) + 'ms');
+    return;
+  }
+
+  // reclaim：请节点把任务停掉。取消是幂等的，而且取消之后状态就是已知的
+  // ——「我们停了它」比「也许还在跑」诚实。
+  const now = Date.now();
+  if (info.reclaimAt && now - info.reclaimAt < RECLAIM_RETRY_MS) return;
+  info.reclaimAt = now;
+  info.reclaimTries = (info.reclaimTries || 0) + 1;
+  recordPolicy(s, 'reclaim', decision);
+  try {
+    const r = await gw.cancelTask(info.gatewayTaskId);
+    if (r && r.note === 'already_terminal') {
+      // 节点说它早就结束了：那不是「不知道」，是「它跑完了但我没收到」。
+      // 老老实实把结果取回来判一次，比直接标 orphaned 有用得多。
+      await adoptTerminal(localId, info, s, task);
+      return;
+    }
+    inflight.delete(localId);
+    s.status = 'cancelled';
+    s.error = 'suspect_reclaimed: ' + (decision.detail || decision.reason);
+    s.finished_at = Date.now();
+    s.suspect_since = null;
+    s.suspect_reason = null;
+    save();
+    log('suspect-policy ' + localId + ' -> cancelled (' + decision.reason +
+      '): asked the node to stop it, so the state is known again');
+    return;
+  } catch (err) {
+    const why = String((err && err.message) || err).slice(0, 160);
+    if (info.reclaimTries >= MAX_RECLAIM) {
+      endOrphaned(localId, info, s, decision, 'reclaim failed ' + info.reclaimTries + 'x: ' + why);
+    } else {
+      save();
+      log('suspect-policy ' + localId + ' -> reclaim failed (' + info.reclaimTries + '/' + MAX_RECLAIM +
+        '): ' + why + '; will try again in ' + RECLAIM_RETRY_MS + 'ms');
+    }
+  }
+}
+
+/** 节点说它已经结束了：把结果取回来走正常判定，不猜。 */
+async function adoptTerminal(localId, info, s, task) {
+  let row = null;
+  let result = {};
+  try {
+    row = await gw.getTask(info.gatewayTaskId);
+  } catch {
+    /* 取不到就按 failed 记账，下面 verdict 会写清原因 */
+  }
+  try {
+    result = await gw.getResult(info.gatewayTaskId);
+  } catch {
+    /* 同上 */
+  }
+  inflight.delete(localId);
+  const status = (row && row.status) || (result && result.status) || 'failed';
+  const text = (result && result.text) || '';
+  const verdict = status === 'completed' ? validate(task, text) : { ok: false, note: 'gateway status ' + status };
+  log('suspect-policy ' + localId + ' -> adopt terminal (' + status + '): the node had already finished it');
+  applyOutcome(task, s, { status, text, error: (result && result.error) || null, duration_ms: (result && result.duration_ms) || null }, verdict);
+}
+
+/** 最后的动作：照实说「我们不知道」。绝不写 failed —— failed 声称我们知道了结果。 */
+function endOrphaned(localId, info, s, decision, why) {
+  recordPolicy(s, 'orphan', { ...decision, action: 'orphan', reason: 'unrecoverable', detail: why });
+  inflight.delete(localId);
+  s.status = 'orphaned';
+  s.error = 'orphaned: ' + why;
+  s.finished_at = Date.now();
+  s.suspect_since = null;
+  s.suspect_reason = null;
+  save();
+  log('suspect-policy ' + localId + ' -> orphaned: ' + why + ' (not failed — we do not know the outcome)');
 }
 
 /**
@@ -452,8 +630,26 @@ async function harvest(only = null) {
     } catch (err) {
       // 联系不上时唯一正确的动作是「再等等」，不是重试。判定交给纯函数，
       // 这里的职责只是把结论写进台账并让日志说清原因。
+      //
+      // 但「等」要分两种：节点没答话（网络）和节点答了「我没有这条任务」。
+      // 后者不是网络问题，是节点自己作证「这里没有活」，所以可以重排 ——
+      // 没有执行就没有副作用可重放，这条证据让自动策略第一次有了确定的依据。
       const contact = assessContact({ lastSeenMs: info.lastSeen, row: null });
-      if (contact.state === 'suspect') markSuspect(localId, info, s, contact);
+      const answered = errIsNodeAnswer(err);
+      const forgotten = errForgotten(err);
+      // 节点说「我没有这条任务」是一份当场就成立的证据，不该等 45 秒的
+      // 「联系不上」计时器攒够 —— 它答了话，只是答的是「这里没活」。
+      // 所以这里把这种情形也当成 suspect 处理（仅用于走升级阶梯），
+      // 让 requeue 立刻发生；状态本身由阶梯决定，不由计时器决定。
+      const effective = contact.state === 'suspect'
+        ? contact
+        : forgotten
+          ? { state: 'suspect', reason: 'node_forgot_task', age_ms: 0, detail: 'node answered task_not_found', fence: 'contact' }
+          : contact;
+      if (effective.state === 'suspect') {
+        markSuspect(localId, info, s, effective);
+        await applySuspectPolicy(localId, info, s, effective, { reachable: answered, forgotten });
+      }
       log('poll-error ' + localId + ': ' + (contact.state === 'suspect' ? describeSuspect(contact) + ' — ' : '') +
         String((err && err.message) || err).slice(0, 120));
       continue;
@@ -462,8 +658,15 @@ async function harvest(only = null) {
     // 联系上了：区分「它还在跑」与「它活着但 worker 不动了」。后者说明
     // 节点进程没死、活卡住了，比网络断开更值得让人看一眼。
     const contact = assessContact({ lastSeenMs: info.lastSeen, row });
-    if (contact.state === 'suspect') markSuspect(localId, info, s, contact);
-    else clearSuspect(localId, info, s);
+    if (contact.state === 'suspect') {
+      markSuspect(localId, info, s, contact);
+      // 节点活着、只是 worker 不动了：这是 reclaim 最可能成功的场合。
+      await applySuspectPolicy(localId, info, s, contact, { reachable: true, forgotten: false });
+      // 策略可能已经把这条任务判成 orphaned/cancelled，那就不该继续往下走。
+      if (!inflight.has(localId)) continue;
+    } else {
+      clearSuspect(localId, info, s);
+    }
 
     if (!['verifying', 'completed', 'failed', 'cancelled'].includes(row.status)) continue;
 
@@ -601,6 +804,18 @@ async function run() {
   while (!allTerminal(tasks, state)) {
     if (Date.now() > deadline) {
       log('plan deadline exceeded, stopping');
+      // 墙钟用完时还在飞的任务不能就这么留在 running/suspect 里：计划一旦
+      // 结束就没人再推进它们了。照实记 orphaned（我们不知道结果），
+      // 而不是 failed（那等于替节点宣布它坏了）。
+      for (const t of tasks) {
+        const st = ledger.get(t.id);
+        if (st.status === 'completed' || st.status === 'failed' || st.status === 'cancelled' || st.status === 'orphaned') continue;
+        st.status = 'orphaned';
+        st.error = 'plan_deadline_exceeded: the plan ran out of wall clock while this task was still in flight';
+        st.finished_at = Date.now();
+        log('orphaned ' + t.id + ': plan deadline exceeded');
+      }
+      save();
       break;
     }
     const blocked = blockedReason(tasks, state);
@@ -651,17 +866,24 @@ async function run() {
   }
 
   const counts = tally(tasks, state);
-  const failed = tasks.filter((t) => ledger.get(t.id).status === 'failed');
+  // 一个任务「跑完了」只有一种样子：completed。cancelled（上游死了）、orphaned
+  // （我们不知道结果）、suspect 都不算成功 —— 否则计划超时也会打出 SUCCEEDED，
+  // 把「什么都没做完」当成通过。
+  const bad = tasks.filter((t) => ledger.get(t.id).status !== 'completed');
   console.log('');
-  console.log('==== PLAN ' + planId + ' ' + (failed.length === 0 ? 'SUCCEEDED' : 'FAILED') + ' ====');
+  console.log('==== PLAN ' + planId + ' ' + (bad.length === 0 ? 'SUCCEEDED' : 'FAILED') + ' ====');
   console.log(JSON.stringify(counts));
   for (const t of tasks) {
     const s = ledger.get(t.id);
+    const policy = Array.isArray(s.suspect_policy) && s.suspect_policy.length
+      ? '  policy=' + s.suspect_policy[s.suspect_policy.length - 1].action
+      : '';
     console.log('  ' + t.id.padEnd(14) + s.status.padEnd(11) + 'agent=' + (s.agent || '-').padEnd(9) + 'attempts=' + s.attempts +
+      policy +
       (s.validation ? '  ' + s.validation : '') +
       (s.error ? '  ERROR: ' + String(s.error).slice(0, 100) : ''));
   }
-  process.exitCode = failed.length > 0 ? 1 : 0;
+  process.exitCode = bad.length > 0 ? 1 : 0;
 }
 
 function showStatus() {

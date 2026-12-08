@@ -101,12 +101,14 @@ jobs:
           node orchestrator/test/events-connect.mjs
 
       # 租约层：节点侧铸造/续租/归还，控制面对失联的判定（不重试、不释放 in-flight）。
-      # 最后一条是端到端：假节点心跳停掉再恢复，确认状态真的进台账、且只提交一次。
+      # 第二条端到端：假节点心跳停掉再恢复，确认状态真的进台账、且只提交一次。
+      # 第三条钉升级阶梯：节点忘了任务→重排、卡住→取消、取消也要不回来→orphaned。
       - name: lease and suspect
         run: |
           node nodes/mac/test/lease.mjs
           node orchestrator/test/lease.mjs
           node orchestrator/test/lease-e2e.mjs
+          node orchestrator/test/suspect-policy-e2e.mjs
 
       # 隔离层：两个任务写同一个文件名必须互不覆盖，且主工作区一个字节都不动。
       # 单测钉 createWorktree 的语义，e2e 钉它被接进循环之后真的隔离了。

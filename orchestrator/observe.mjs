@@ -248,6 +248,7 @@ async function doDebug() {
   const rs = runStats(planTasks, st);
   const failures = rs.failures;
   const cancelled = rs.cancelled;
+  const orphaned = rs.orphaned || [];
   const durations = rs.durations;
   const sumDurations = rs.sum_ms;
   const wall = rs.wall_ms;

@@ -12,9 +12,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assessContact, describeSuspect, suspectable, SUSPECT_AFTER_MS } from '../lease.mjs';
+import {
+  assessContact, describeSuspect, suspectable, SUSPECT_AFTER_MS,
+  decideSuspect, describePolicy, suspectDeadline, GRACE_MS, MIN_MS,
+} from '../lease.mjs';
 import { Ledger } from '../../core/ledger.mjs';
-import { readyTasks, TERMINAL_STATUS } from '../../core/plan.mjs';
+import { readyTasks, blockedReason, TERMINAL_STATUS } from '../../core/plan.mjs';
 
 let pass = 0;
 function ok(name, fn) {
@@ -151,6 +154,100 @@ try {
 
   ok('SUSPECT_AFTER_MS 与控制面默认一致（45000）', () => {
     assert.equal(SUSPECT_AFTER_MS, 45000);
+  });
+
+  /* ------------------------------------------- 升级阶梯：失联之后到底做什么 */
+
+  const suspectC = { state: 'suspect', reason: 'unreachable', detail: 'no contact for 60s' };
+  const okC = { state: 'ok', reason: null, detail: null };
+  const TASK = { timeout_s: 60 };
+  // 一次执行已经跑了两分钟，失联 10 秒；预算 = max(start+timeout+grace, since+min)
+  const startedAt = nowMs - 120000;
+  const suspectSince = nowMs - 10000;
+  const base = { contact: suspectC, task: TASK, startedAt, suspectSince, nowMs };
+  const deadline = suspectDeadline({ task: TASK, startedAt, suspectSince, graceMs: GRACE_MS, minMs: MIN_MS });
+
+  ok('不是 suspect 就什么都不做（ok 时不升级，也不写日志）', () => {
+    const d = decideSuspect({ ...base, contact: okC });
+    assert.equal(d.action, 'wait');
+    assert.equal(d.reason, 'not_suspect');
+  });
+
+  ok('策略 off：只标 suspect 永远等，节点忘了也不重排', () => {
+    const d = decideSuspect({ ...base, policy: 'off', evidence: { reachable: true, forgotten: true } });
+    assert.equal(d.action, 'wait');
+    assert.equal(d.reason, 'policy_off');
+  });
+
+  ok('节点答「我没有这条任务」：立刻重排 —— 唯一不需要等到预算的路径', () => {
+    const d = decideSuspect({ ...base, evidence: { reachable: true, forgotten: true } });
+    assert.equal(d.action, 'requeue');
+    assert.equal(d.reason, 'node_forgot_task');
+    assert.match(d.detail, /task_not_found/);
+  });
+
+  ok('只记得「没连上」不算节点忘了它：网络错误不能当重排证据', () => {
+    const d = decideSuspect({ ...base, evidence: { reachable: false, forgotten: true } });
+    assert.equal(d.action, 'wait');
+    assert.equal(d.reason, 'within_budget');
+  });
+
+  ok('预算内一律等，且说清等到什么时候（不猜）', () => {
+    const d = decideSuspect(base);
+    assert.equal(d.action, 'wait');
+    assert.equal(d.reason, 'within_budget');
+    assert.equal(d.deadline_ms, deadline);
+    assert.match(d.detail, /budget until/);
+  });
+
+  ok('过了预算：请节点取消（状态变回已知，而不是继续猜）', () => {
+    const d = decideSuspect({ ...base, nowMs: deadline + 1 });
+    assert.equal(d.action, 'reclaim');
+    assert.equal(d.reason, 'budget_exhausted');
+    assert.ok(d.age_ms >= 0);
+  });
+
+  ok('过了预算但计划显式声明 retry_on_suspect：重排（唯一会重放副作用的分支）', () => {
+    const d = decideSuspect({ ...base, nowMs: deadline + 1, retryOnSuspect: true });
+    assert.equal(d.action, 'requeue');
+    assert.equal(d.reason, 'budget_exhausted_optin');
+  });
+
+  ok('retry_on_suspect 不等于无视预算：预算内还是等', () => {
+    const d = decideSuspect({ ...base, retryOnSuspect: true });
+    assert.equal(d.action, 'wait');
+  });
+
+  ok('算不出预算（不知道何时开始、何时失联）就永远等，绝不猜', () => {
+    const d = decideSuspect({ contact: suspectC, task: TASK, startedAt: null, suspectSince: null, nowMs });
+    assert.equal(d.action, 'wait');
+    assert.equal(d.reason, 'within_budget');
+    assert.equal(d.deadline_ms, null);
+    assert.match(d.detail, /no deadline computable/);
+  });
+
+  ok('预算取两个约束里较晚的那个：小 timeout_s 不会导致秒取消', () => {
+    // timeout_s=1 → 运行时约束 now+1s+grace；「不知道」约束 now+min 更晚
+    const tiny = { timeout_s: 1 };
+    const dl = suspectDeadline({ task: tiny, startedAt: nowMs, suspectSince: nowMs, graceMs: 0, minMs: 300000 });
+    assert.equal(dl, nowMs + 300000);
+    // 反过来：timeout_s 很大时运行时约束更晚
+    const big = { timeout_s: 3600 };
+    const dl2 = suspectDeadline({ task: big, startedAt: nowMs, suspectSince: nowMs, graceMs: 60000, minMs: 1000 });
+    assert.equal(dl2, nowMs + 3600000 + 60000);
+  });
+
+  ok('describePolicy 说清动作、原因与细节', () => {
+    assert.match(describePolicy({ action: 'reclaim', reason: 'budget_exhausted', detail: 'past node timeout + grace' }), /^reclaim\(budget_exhausted\) — /);
+    assert.equal(describePolicy(null), '');
+  });
+
+  ok('orphaned 是终态且挡住下游（依赖已死，与 failed/cancelled 同等对待）', () => {
+    assert.equal(TERMINAL_STATUS.has('orphaned'), true);
+    const tasks = [{ id: 'a', depends_on: [] }, { id: 'b', depends_on: ['a'] }];
+    const state = { tasks: { a: { status: 'orphaned', depends_on: [] }, b: { status: 'pending', depends_on: ['a'] } } };
+    const why = blockedReason(tasks, state);
+    assert.match(String(why), /orphaned/);
   });
 
   console.log('');

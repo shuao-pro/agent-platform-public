@@ -69,6 +69,22 @@ L0 写 plan ──▶ L1 判就绪/路由 ──HTTP──▶ L3 节点 ──�
 1. 租约只由节点铸造——控制面负责「判断」，节点负责「证明自己还活着」，职责不能混。
 2. `suspect` 不进任何终态集合——否则「不知道」被当成「已结束」，台账从此不可信。
 
+### 失联之后的升级阶梯
+
+以前 `suspect` 之后怎么办是空白：脚本会一直等，等到计划墙钟用完，人来看 `observe` 才知道。这条现在有默认答案，但它不是「超时就判失败」——那等于重放副作用。
+
+| 证据 | 动作 | 谁有权决定 |
+| --- | --- | --- |
+| 节点答 `404 task_not_found` | 立刻重排 | 节点作证，控制面执行 |
+| 没到预算 | 等 | 纯函数 `decideSuspect`，无副作用 |
+| 到预算 + `retry_on_suspect:true` | 重排（会重放副作用） | **写计划的人**显式声明 |
+| 到预算（默认） | 请节点取消 → `cancelled` | 控制面；取消幂等，状态回到「已知」 |
+| 取消也要不回来 | `orphaned` | 控制面照实记「不知道」，绝不写 `failed` |
+
+预算 = `max(开始 + timeout_s + grace_ms, 失联 + min_ms)`。判定与执行是分开的：`orchestrator/lease.mjs` 里的 `decideSuspect` 是纯函数（给定证据只出结论，`test/lease.mjs` 27 条断言钉住它），真正发请求、写台账、算退避都在 `orchestrator.mjs`。这样「什么时候动手」可以单测，「动手之后世界变成什么样」用 `test/suspect-policy-e2e.mjs` 的四个假节点场景端到端钉住。
+
+`orphaned` 是新增的终态：它和 `failed` / `cancelled` 一样挡下游，但语义不同——failed 声称我们知道了结果，orphaned 只说不知道。计划结算因此从「有没有 failed」改成「是不是全部 completed」：以前计划超时、任务全被取消也会打 SUCCEEDED，那是把「没跑完」当成了通过。
+
 ## 1.48 工作树隔离归谁
 
 回答的是「两个并发任务改同一个文件时，谁的改动去哪了」。隔离只解决「互不覆盖」，不解决「合并」——那是人的决定。
@@ -331,7 +347,7 @@ L1  轮询 /get_result → Validator 判 expect/expect_regex（「跑完了」�
 
 ## 6. 边界如何被验证
 
-`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 36 条规则编译成 459 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
+`protocol/check-boundaries.mjs` 把 `boundaries.json` 的 36 条规则编译成 463 条断言（支持 `a{b,c}d` 展开、目录递归、`must: present|absent`、`except` 允许某几个文件例外），失败即非零退出。
 
 | 规则 | 断言内容 |
 |------|---------|
@@ -385,6 +401,6 @@ R4 曾经写成 absent（「不得内联四分类名单」），结果语义层�
 - **工作树不自动回收**：任务结束目录还在（删了目录但分支丢了提交更糟），要靠 `cli.mjs worktree <task> --remove` 或 `listOwn`+prune 手动收。
 - **重跑不继承上次的执行参数**：同名 `task_id` 在不同计划间会复用（两个计划都有 `verify` 很正常），节点按「本次请求的值」重置 `cwd` 等字段，绝不沿用上一次那一行。这条曾经造成「文件明明在，`test -f` 却稳定 exit=1」。
 - **`run` 默认是恢复不是重来**：台账 `runtime/state/<plan_id>.json` 已终态的任务不会重新执行（断线恢复靠它），要重来请删台账或换 `--state` 目录。
-- **`suspect` 只判定不处置**：没有「失联超过 N 分钟就判失败」的策略，也没有自动取消；目前由人看 `observe` 决定。这是有意的——自动判死在副作用未知时比等更危险。
+- **`suspect` 有默认处置，但不是「超时即失败」**：默认按证据升级（忘了→重排、到预算→请节点取消、取消也要不回来→`orphaned`），见 1.47。仍然没有「失联超过 N 分钟就判 `failed`」这种策略——`failed` 声称我们知道结果，那在副作用未知时不成立。要退回纯人工观察用 `ORCHESTRATOR_SUSPECT_POLICY=off`。
 - **TLS 是可选但一旦声明就强制**：8800 与 8767 都能起 HTTPS（`deploy/certs.mjs` 生成本地 CA），`DSH_TLS_REQUIRE=1` 时缺证书直接失败。默认仍是明文 HTTP + 只放行本机回环——因为默认配置不该替用户决定信任谁。
 - **Planner 是主动不做的**：按用户对调度层的重新定位（多任务进度、产物传输、日志分析），自动拆解与重规划不在本层范围。

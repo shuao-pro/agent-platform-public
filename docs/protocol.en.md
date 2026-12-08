@@ -25,6 +25,7 @@ PENDING → QUEUED → RUNNING → (VERIFYING) → SUCCEEDED
                       │  ↘ SUSPECT (heartbeat lost, which is not a failure)
                       ↘ FAILED → RETRYING → QUEUED
 any non-terminal state → CANCELLED
+any non-terminal state → ORPHANED (lost past budget and cancellation cannot be delivered: unknown, never disguised as failure)
 ```
 
 ### VERIFYING has two owners
@@ -45,6 +46,25 @@ node:          verifying ──(conclusion received)──▶ completed | failed
 - Duplicate write-backs do not overturn the result: a node returns `already_resolved` for a task that is not `verifying`.
 
 Corresponding events: `task.verifying` (sent by the node, payload carrying `duration_ms` / `awaiting:"control"`) and the subsequent `task.completed` / `task.failed` (carrying `verified:true` / `reason`).
+
+## What happens after losing contact (the escalation ladder)
+
+Losing contact is not failure: the work may still be running on the node, and retrying means replaying the same side effects. But "wait forever" is not an answer either — once the node is gone nobody advances the task, the plan hangs until its wall-clock budget runs out, and "hangs until timeout" is neither success nor failure. So escalation is triggered by **evidence**, not by mood. The ladder is defined in `suspect_policy` in `semantics.json`; the decision itself is the pure function `decideSuspect` in `orchestrator/lease.mjs`:
+
+| Evidence | Action | Why |
+| --- | --- | --- |
+| The node answers `404 task_not_found` | **requeue** | No execution means no side effects in flight. This is the only path that does not have to wait for the budget, because the node itself is the witness |
+| Budget not reached (see below) | **wait** | The node's runtime kills the process at `timeout_s`, so until then "it may still be running" is a legitimate assumption |
+| Budget reached, and the plan/task declares `retry_on_suspect: true` | **requeue** | Whoever wrote the plan explicitly chose "rather re-run than hang". This is the only branch beyond the default that replays side effects, so it must be declared |
+| Budget reached (default) | **reclaim** | `POST /cancel_task` asks the node to stop it. Cancellation is idempotent, and once it succeeds the state is **known** again (we stopped it), which is more honest than guessing |
+| Cancellation cannot be delivered either | **orphaned** | Record "unknown" truthfully. Never write `failed` — failed claims we know the outcome |
+
+Budget = `max(when this execution started + timeout_s + grace_ms, when contact was lost + min_ms)`, with defaults `grace_ms=60000` and `min_ms=300000`. The later of the two constraints wins: a small `timeout_s` does not cause a premature cancel, and a large one does not make anyone wait pointlessly. If the budget cannot be computed (unknown start, unknown loss) it waits forever rather than guessing.
+
+- `ORCHESTRATOR_SUSPECT_POLICY=off` restores the old behaviour (mark `suspect`, wait forever) for A/B comparison and for "I want a human watching this plan".
+- When the node says "it finished long ago" (`already_terminal`) that is not orphaned: the result is pulled back and goes through normal verification (`adoptTerminal`).
+- Every escalation is written into the ledger's `suspect_policy` trail (action, reason, detail, how long contact was lost), and the UI and the log say the same thing.
+- `orphaned` is terminal and, like `failed` / `cancelled`, blocks downstream tasks — running downstream from a seed whose outcome is unknown is pointless.
 
 ## Event transport
 

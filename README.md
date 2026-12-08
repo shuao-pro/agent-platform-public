@@ -197,13 +197,13 @@ console.log(run.detail.progress, run.detail.critical_path);  // 统计来自控�
 ## 验证基线
 
 ```bash
-node protocol/check-boundaries.mjs   # 459 assertions
+node protocol/check-boundaries.mjs   # 463 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）
 ```
 
-共二十七项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十六项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
+共二十八项回归（`protocol/test` · `core/test` · `nodes/mac/test` · `orchestrator/test` · `sdk/test` · …），改动协议/控制面/节点后必须全绿。CI 跑其中二十七项；`selfcheck` 与 `deploy/check.mjs` 手动跑，后者要真实 Mac 节点。
 
 ## 语言
 

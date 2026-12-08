@@ -37,6 +37,9 @@ export class Ledger {
         lease_token: null,
         suspect_since: null,
         suspect_reason: null,
+        // 失联之后每一步升级都记在这里：谁在什么时候、因为什么，把「不知道」
+        // 变成了重排 / 取消 / orphaned。没有这本账，事后只能说「它变红了」。
+        suspect_policy: [],
         // 用了哪个助手跑这个任务。agent 是计划里的逻辑名，agent_profile 是真正
         // 起进程的参数（--profile），agent_reason 说明为什么选它（显式 / 规则 / 默认）。
         // 只记 session_id 的话，「这次失败是不是因为换了个只读 agent」就没有答案。
@@ -66,6 +69,7 @@ export class Ledger {
         // 旧台账没有 agent 三列。补上「现在会选谁」比留空诚实：选择是确定性的
         // （同一份计划 + 同一张声明表 → 同一个答案），而留空只能说明当初没记。
         // 只补缺的键，已有值一律不动 —— 那是历史事实。
+        if (!Array.isArray(row.suspect_policy)) row.suspect_policy = [];
         if (row.agent === undefined) {
           row.agent = t._agent || null;
           row.agent_profile = t._agent_profile || null;

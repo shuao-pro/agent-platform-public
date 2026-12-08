@@ -49,10 +49,12 @@ for (const p of plans) {
   });
   const text = fs.readFileSync(LOG, "utf8");
   const tail = text.split("===== " + p + " =====").pop() || "";
+  // 崩了要看得见：exit 非 0 却没有 PLAN 行，说明编排器自己挂了，不是任务失败。
+  const crashed = !/PLAN \S+ (SUCCEEDED|FAILED)/.test(tail) && r.status !== 0;
   const m = tail.match(/PLAN \S+ (SUCCEEDED|FAILED)/);
   const verdict = m ? m[1] : "ERROR";
   const counts = (tail.match(/\{"[^}]*\}/g) || []).pop() || "";
-  const ok = verdict === (EXPECT[p] || "SUCCEEDED");
+  const ok = verdict === (EXPECT[p] || "SUCCEEDED") && !crashed;
   if (!ok) failed++;
   console.log(
     (ok ? "PASS  " : "FAIL  ") + p.padEnd(20) + verdict.padEnd(11) +

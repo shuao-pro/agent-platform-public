@@ -290,7 +290,8 @@ export function createConsole(opts = {}) {
         live: (counts.running || 0) + (counts.submitted || 0),
         awaiting: counts.verifying || 0,
         suspect: counts.suspect || 0,
-        bad: (counts.failed || 0) + (counts.cancelled || 0),
+        bad: (counts.failed || 0) + (counts.cancelled || 0) + (counts.orphaned || 0),
+        orphaned: counts.orphaned || 0,
         percent: total ? Math.round(((counts.completed || 0) / total) * 100) : 0,
         final: total > 0 && rows.every((r) => TERMINAL_STATUS.has(r.status)),
       },
@@ -306,6 +307,7 @@ export function createConsole(opts = {}) {
       diagnosis: {
         failures: stats.failures.map((f) => ({ id: f.id, error: clampText(f.s.error, 600) })),
         cancelled: stats.cancelled.map((c) => c.id),
+        orphaned: stats.orphaned.map((o) => ({ id: o.id, error: clampText(o.s.error, 300) })),
         isolated: stats.isolated.map((x) => ({ id: x.id, branch: (x.s.worktree || {}).branch || null, path: (x.s.worktree || {}).path || null })),
         suspect: rows.filter((r) => r.status === 'suspect').map((r) => ({ id: r.id, reason: r.suspect_reason, since: r.suspect_since, gateway_task_id: r.gateway_task_id })),
       },

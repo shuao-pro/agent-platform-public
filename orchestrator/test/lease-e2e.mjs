@@ -144,7 +144,9 @@ if (process.env.DEBUG_OUT) console.log('--- child output ---\n' + out);
 try {
   ok('控制面把心跳停了认成 suspect(lease_stalled)，并写清原因', () => {
     assert.match(out, /suspect job — suspect\(lease_stalled\)/, '日志里没有 lease_stalled 的判定:\n' + out);
-    assert.match(out, /not a failure, no retry/);
+    assert.match(out, /not a failure, no retry unless the plan opts in/);
+    // 「什么时候动手」也必须写出来，否则失联就变成没有输出的黄条。
+    assert.match(out, /escalate after \d{4}-/);
   });
 
   ok('恢复后 suspect_since 被清空，不留一个「永远在失联」的假状态', () => {
