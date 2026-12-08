@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title data-i18n="app.title">Agent Platform · 控制台</title>
+<link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-mark">AP</div>
+      <div class="brand-text">
+        <div class="brand-name">Agent Platform</div>
+        <div class="brand-sub" data-i18n="brand.sub">控制台 · console</div>
+      </div>
+    </div>
+
+    <div class="rail-block">
+      <div class="rail-label" data-i18n="rail.node">执行节点</div>
+      <div id="node-pill" class="pill pill-idle" data-i18n="rail.connecting">连接中…</div>
+      <div id="node-detail" class="rail-note">—</div>
+    </div>
+
+    <div class="rail-block rail-plans">
+      <div class="rail-label"><span data-i18n="rail.plans">计划</span> <span id="plan-count" class="count">0</span></div>
+      <div id="plan-list" class="plan-list"><div class="rail-note" data-i18n="rail.loading">载入中…</div></div>
+    </div>
+
+    <div class="rail-foot">
+      <div id="meta-line" class="rail-note">—</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-main">
+        <h1 id="plan-title" data-i18n="head.select">选择计划</h1>
+        <div id="plan-sub" class="sub" data-i18n="head.sub">左侧挑一个计划开始</div>
+      </div>
+      <div class="topbar-actions">
+        <button id="lang-toggle" class="btn btn-lang" type="button" data-i18n-title="lang.title" title="切换语言">EN</button>
+        <span id="live-dot" class="live" data-i18n="live.label" data-i18n-title="live.title.idle" title="事件流未连接">实时</span>
+        <button id="btn-refresh" class="btn" data-i18n="btn.refresh">刷新</button>
+        <button id="btn-pull" class="btn" data-i18n="btn.pull">拉取产物</button>
+        <button id="btn-run" class="btn btn-primary" data-i18n="btn.run">运行</button>
+        <button id="btn-stop" class="btn btn-danger" disabled data-i18n="btn.stop">停止</button>
+      </div>
+    </header>
+
+    <section id="stats" class="stats"></section>
+
+    <section class="row-2">
+      <div class="card">
+        <div class="card-head"><span data-i18n="card.dag">依赖图</span><span id="dag-legend" class="legend"></span></div>
+        <div id="dag" class="dag-wrap"><div class="empty" data-i18n="dag.empty">没有可绘制的任务</div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span data-i18n="card.readout">运行读数</span><span id="readout-sub" class="hint"></span></div>
+        <div id="readout" class="readout"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><span data-i18n="card.tasks">任务</span><span id="task-hint" class="hint"></span></div>
+      <div class="table-wrap">
+        <table class="tasks">
+          <thead>
+            <tr>
+              <th style="width:96px" data-i18n="th.status">状态</th>
+              <th style="width:190px" data-i18n="th.task">任务</th>
+              <th style="width:120px" data-i18n="th.deps">依赖</th>
+              <th style="width:70px" data-i18n="th.node">节点</th>
+              <th style="width:84px" data-i18n="th.duration">耗时</th>
+              <th style="width:56px" data-i18n="th.attempts">尝试</th>
+              <th data-i18n="th.note">备注</th>
+            </tr>
+          </thead>
+          <tbody id="task-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card dock">
+      <div class="dock-head">
+        <div class="tabs" id="tabs">
+          <button class="tab active" data-tab="log" data-i18n="tab.log">日志</button>
+          <button class="tab" data-tab="timeline" data-i18n="tab.timeline">时间线</button>
+          <button class="tab" data-tab="artifacts" data-i18n="tab.artifacts">产物</button>
+        </div>
+        <div class="dock-tools" id="dock-tools"></div>
+      </div>
+      <div class="dock-body" id="dock-body"></div>
+    </section>
+  </main>
+
+  <aside id="drawer" class="drawer" hidden>
+    <div class="drawer-head">
+      <span id="drawer-title" data-i18n="drawer.task">任务</span>
+      <button id="drawer-close" class="icon-btn" data-i18n-aria-label="drawer.close" aria-label="关闭">×</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+</div>
+<script src="/static/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+{
+  "plan_id": "retry-demo",
+  "max_concurrency": 1,
+  "max_runtime_s": 300,
+  "tasks": [
+    {
+      "task_id": "flaky",
+      "runtime": "shell",
+      "prompt": "F=build/attempts.txt; N=$(cat $F 2>/dev/null || echo 0); N=$((N+1)); mkdir -p build; echo $N > $F; echo ATTEMPT=$N; [ $N -ge 3 ] && echo FINALLY_OK",
+      "expect": "FINALLY_OK",
+      "timeout_s": 60
+    },
+    {
+      "task_id": "after",
+      "runtime": "shell",
+      "prompt": "echo DOWNSTREAM_RAN",
+      "expect": "DOWNSTREAM_RAN",
+      "timeout_s": 60,
+      "depends_on": [
+        "flaky"
+      ]
+    }
+  ],
+  "retry_on_validation": true
+}

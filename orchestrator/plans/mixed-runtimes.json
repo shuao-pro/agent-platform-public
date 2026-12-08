@@ -1,0 +1,45 @@
+{
+  "plan_id": "mixed-runtimes",
+  "max_concurrency": 2,
+  "max_runtime_s": 900,
+  "tasks": [
+    {
+      "task_id": "prep",
+      "runtime": "shell",
+      "prompt": "mkdir -p build/mixed && echo PREP_OK > build/mixed/in.txt && cat build/mixed/in.txt",
+      "expect": "PREP_OK",
+      "timeout_s": 60
+    },
+    {
+      "task_id": "agent-a",
+      "runtime": "dsh_next",
+      "prompt": "Read the file build/mixed/in.txt in your working directory and reply with exactly: SEEN=<its contents>. Reply with that single line and nothing else.",
+      "expect_regex": "SEEN=\\s*PREP_OK",
+      "timeout_s": 300,
+      "depends_on": [
+        "prep"
+      ]
+    },
+    {
+      "task_id": "agent-b",
+      "runtime": "dsh_next",
+      "prompt": "Use your subagent tool to delegate to ONE child agent: reply with the token DELEGATED_OK. Then answer EXACTLY: FINAL=<child answer>",
+      "expect_regex": "FINAL=DELEGATED_OK",
+      "timeout_s": 300,
+      "depends_on": [
+        "prep"
+      ]
+    },
+    {
+      "task_id": "verify",
+      "runtime": "shell",
+      "prompt": "test -f build/mixed/in.txt && echo VERIFY_OK",
+      "expect": "VERIFY_OK",
+      "timeout_s": 60,
+      "depends_on": [
+        "agent-a",
+        "agent-b"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+# 运行期数据（台账、构建输出、回收的产物）
+runtime/
+# Python
+__pycache__/
+*.py[cod]
+# 日志与临时文件
+*.log
+*.err.log
+tmp/
+.push-mac.tgz
+.DS_Store
+Thumbs.db
+# 依赖
+node_modules/
+# 编辑器
+.vscode/
+.idea/
+# Electron 在 cwd 落盘的字面路径缓存目录（process.execPath 指向 electron 时产生）
+%SystemDrive%/
+
+# 中文 commit message 走 -F 临时文件（PowerShell 5.1 不支持 &&，也不便内联）
+.git-msg.tmp
+# 临时探针/试验文件
+.tmp-*

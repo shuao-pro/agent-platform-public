@@ -1,0 +1,51 @@
+{
+  "plan_id": "worktree-demo",
+  "max_concurrency": 3,
+  "max_runtime_s": 300,
+  "tasks": [
+    {
+      "task_id": "prep",
+      "runtime": "shell",
+      "cwd": "/Users/you/AgentPlatform/workspaces",
+      "prompt": "rm -rf /Users/you/AgentPlatform/workspaces/wt-demo && mkdir -p /Users/you/AgentPlatform/workspaces/wt-demo && cd /Users/you/AgentPlatform/workspaces/wt-demo && git init -q -b main && git config user.email demo@example.invalid && git config user.name demo && echo base > base.txt && git add . && git commit -q -m base && echo PREP_OK",
+      "expect": "PREP_OK",
+      "timeout_s": 120
+    },
+    {
+      "task_id": "task-a",
+      "runtime": "shell",
+      "cwd": "/Users/you/AgentPlatform/workspaces/wt-demo",
+      "isolate": true,
+      "depends_on": [
+        "prep"
+      ],
+      "prompt": "node -e \"require('fs').writeFileSync('shared.txt','A');process.stdout.write(require('fs').readFileSync('shared.txt','utf8'))\"",
+      "expect": "A",
+      "timeout_s": 120
+    },
+    {
+      "task_id": "task-b",
+      "runtime": "shell",
+      "cwd": "/Users/you/AgentPlatform/workspaces/wt-demo",
+      "isolate": true,
+      "depends_on": [
+        "prep"
+      ],
+      "prompt": "node -e \"require('fs').writeFileSync('shared.txt','B');process.stdout.write(require('fs').readFileSync('shared.txt','utf8'))\"",
+      "expect": "B",
+      "timeout_s": 120
+    },
+    {
+      "task_id": "verify",
+      "runtime": "shell",
+      "cwd": "/Users/you/AgentPlatform/workspaces/wt-demo",
+      "depends_on": [
+        "task-a",
+        "task-b"
+      ],
+      "prompt": "cd /Users/you/AgentPlatform/workspaces/wt-demo && node -e \"\nconst fs=require('fs'),cp=require('child_process');\nconst wt=cp.execSync('git worktree list --porcelain',{encoding:'utf8'});\nconst trees=wt.split('\\n\\n').filter(Boolean).map(b=>b.split('\\n')[0].replace('worktree ',''));\nconst read=(p)=>{try{return fs.readFileSync(p+'/shared.txt','utf8').trim()}catch(e){return 'MISSING'}};\nconst merged=trees.filter(t=>t.includes('wt-demo__')).map(t=>read(t)).sort().join('+');\nconst mainDirty=cp.execSync('git status --porcelain',{encoding:'utf8'}).trim();\nprocess.stdout.write('TREES='+trees.length+' CONTENTS='+merged+' MAIN='+(mainDirty?'DIRTY':'CLEAN'))\"",
+      "expect_regex": "CONTENTS=A\\+B MAIN=CLEAN",
+      "timeout_s": 120
+    }
+  ]
+}

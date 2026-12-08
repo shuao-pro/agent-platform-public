@@ -1,0 +1,25 @@
+{
+  "plan_id": "artifact-e2e",
+  "max_concurrency": 2,
+  "tasks": [
+    {
+      "task_id": "mac-write",
+      "runtime": "dsh_next",
+      "cwd": "/Users/you/AgentPlatform/workspaces/artifact-e2e",
+      "prompt": "Create a directory named artifact-e2e if needed? No - just write the exact text ARTIFACT_E2E_OK into a file named hello.txt in the current working directory, then reply with exactly ARTIFACT_DONE",
+      "expect": "ARTIFACT_DONE",
+      "timeout_s": 300
+    },
+    {
+      "task_id": "mac-report",
+      "runtime": "dsh_next",
+      "depends_on": [
+        "mac-write"
+      ],
+      "cwd": "/Users/you/AgentPlatform/workspaces/artifact-e2e",
+      "prompt": "Read hello.txt in the current directory and report its exact contents, then reply with exactly REPOST_OK if it contains ARTIFACT_E2E_OK",
+      "expect": "REPOST_OK",
+      "timeout_s": 300
+    }
+  ]
+}

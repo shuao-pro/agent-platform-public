@@ -1,0 +1,37 @@
+{
+  "plan_id": "e2e-app",
+  "max_concurrency": 2,
+  "max_runtime_s": 900,
+  "tasks": [
+    {
+      "task_id": "mac-backend",
+      "runtime": "dsh_next",
+      "cwd": "/Users/you/AgentPlatform/workspaces/e2e-app",
+      "prompt": "你要在这个目录里写一个后端服务，单文件 server.mjs，零依赖（只用 node: 内置模块）。\n\n【接口契约】（前端已按此写好，不能改）\nGET /api/hello?name=<string>\n200 响应，Content-Type: application/json; charset=utf-8\n{\n  \"ok\": true,\n  \"message\": \"Hello, <name>!\",\n  \"runtime\": \"<process.platform>\",\n  \"ts\": \"<ISO 8601 时间>\",\n  \"calls\": <进程启动以来该接口被调用次数>\n}\n- name 缺失或空 → 用 \"world\"\n- name 超过 64 字符 → 截断到 64\n- 其他路径 → 404 {\"ok\":false,\"error\":\"not_found\"}\n- 端口取 process.env.PORT，默认 9310\n- 必须绑 0.0.0.0（另一台机器要访问）\n- 启动时向 stdout 打印一行：SERVER_READY port=<port>\n- 启动时把 CONTRACT.md 同级目录作为工作目录即可，不要读它（契约就在本提示里）\n\n【要求】\n1. 只创建 server.mjs 一个文件，不要装依赖，不要改其他文件。\n2. 写完后运行 `node --check server.mjs` 自检语法；若报错就修到通过。\n3. 最后回复一行：BACKEND_WRITTEN",
+      "expect": "BACKEND_WRITTEN",
+      "timeout_s": 300
+    },
+    {
+      "task_id": "mac-serve",
+      "runtime": "shell",
+      "cwd": "/Users/you/AgentPlatform/workspaces/e2e-app",
+      "depends_on": [
+        "mac-backend"
+      ],
+      "prompt": "pkill -f 'node .*server.mjs' 2>/dev/null; sleep 0.3; node --check server.mjs && (nohup node server.mjs > server.log 2>&1 &) ; sleep 1.5; curl -s -m 4 'http://127.0.0.1:9310/api/hello?name=DSH'; echo; echo API_VERIFY_DONE",
+      "expect": "Hello, DSH",
+      "timeout_s": 120
+    },
+    {
+      "task_id": "win-verify",
+      "runtime": "local_shell",
+      "cwd": "D:\\src\\tmp\\e2e-app",
+      "depends_on": [
+        "mac-serve"
+      ],
+      "prompt": "curl -s -m 6 \"http://<mac-ip>:9310/api/hello?name=Windows\"",
+      "expect": "\"ok\":true",
+      "timeout_s": 60
+    }
+  ]
+}

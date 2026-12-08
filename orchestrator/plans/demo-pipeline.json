@@ -1,0 +1,45 @@
+{
+  "plan_id": "demo-pipeline",
+  "max_concurrency": 2,
+  "max_runtime_s": 600,
+  "tasks": [
+    {
+      "task_id": "prepare",
+      "runtime": "shell",
+      "prompt": "mkdir -p build && echo STAGE1_READY > build/stage1.txt && cat build/stage1.txt",
+      "expect": "STAGE1_READY",
+      "timeout_s": 60
+    },
+    {
+      "task_id": "probe-a",
+      "runtime": "shell",
+      "prompt": "echo PROBE_A_OK; hostname",
+      "expect": "PROBE_A_OK",
+      "timeout_s": 60,
+      "depends_on": [
+        "prepare"
+      ]
+    },
+    {
+      "task_id": "probe-b",
+      "runtime": "shell",
+      "prompt": "echo PROBE_B_OK; sw_vers -productVersion",
+      "expect": "PROBE_B_OK",
+      "timeout_s": 60,
+      "depends_on": [
+        "prepare"
+      ]
+    },
+    {
+      "task_id": "aggregate",
+      "runtime": "shell",
+      "prompt": "cat build/stage1.txt && echo AGGREGATE_DONE",
+      "expect": "AGGREGATE_DONE",
+      "timeout_s": 60,
+      "depends_on": [
+        "probe-a",
+        "probe-b"
+      ]
+    }
+  ]
+}

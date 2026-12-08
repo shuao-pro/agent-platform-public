@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.dsh.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE__</string>
+    <string>__AGENT_HOME__/app/nodes/mac/agent.mjs</string>
+  </array>
+  <key>WorkingDirectory</key><string>__AGENT_HOME__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>DSH_AGENT_HOME</key><string>__AGENT_HOME__</string>
+    <key>DSH_NODE_ID</key><string>__NODE_ID__</string>
+    <key>DSH_GATEWAY_TOKEN</key><string>__GW_TOKEN__</string>
+    <key>DSH_BRIDGE_TOKEN</key><string>__BRIDGE_TOKEN__</string>
+    <key>DSH_GATEWAY_ALLOW</key><string>__GATEWAY_ALLOW__</string>
+    <key>DSH_WIRE_ALLOW</key><string>__WIRE_ALLOW__</string>
+    <key>DSH_WIRE_PORT</key><string>8767</string>
+    <key>DSH_CMD_PORT</key><string>8765</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>__AGENT_HOME__/logs/agent.log</string>
+  <key>StandardErrorPath</key><string>__AGENT_HOME__/logs/agent.err.log</string>
+</dict>
+</plist>

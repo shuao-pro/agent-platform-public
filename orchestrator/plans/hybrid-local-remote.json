@@ -1,0 +1,45 @@
+{
+  "plan_id": "hybrid-local-remote",
+  "max_concurrency": 3,
+  "max_runtime_s": 900,
+  "tasks": [
+    {
+      "task_id": "win-prep",
+      "runtime": "local_shell",
+      "prompt": "mkdir build\\hybrid 2>nul & echo WIN_PREP_OK> build\\hybrid\\win.txt & type build\\hybrid\\win.txt",
+      "expect": "WIN_PREP_OK",
+      "timeout_s": 60
+    },
+    {
+      "task_id": "win-agent",
+      "runtime": "local_dsh",
+      "prompt": "Reply with exactly: WIN_AGENT_OK",
+      "expect": "WIN_AGENT_OK",
+      "timeout_s": 300,
+      "depends_on": [
+        "win-prep"
+      ]
+    },
+    {
+      "task_id": "mac-agent",
+      "runtime": "dsh_next",
+      "prompt": "Reply with exactly: MAC_AGENT_OK",
+      "expect": "MAC_AGENT_OK",
+      "timeout_s": 300,
+      "depends_on": [
+        "win-prep"
+      ]
+    },
+    {
+      "task_id": "win-verify",
+      "runtime": "local_shell",
+      "prompt": "type build\\hybrid\\win.txt",
+      "expect": "WIN_PREP_OK",
+      "timeout_s": 60,
+      "depends_on": [
+        "win-agent",
+        "mac-agent"
+      ]
+    }
+  ]
+}

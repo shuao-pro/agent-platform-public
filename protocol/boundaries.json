@@ -1,0 +1,386 @@
+{
+  "version": "1.0.0",
+  "purpose": "把「谁负责什么」写成可执行的断言，而不是文档里的一句承诺。check-boundaries.mjs 逐条核对。",
+  "layers": [
+    {
+      "id": "L0",
+      "name": "决策层",
+      "what": "决定做什么：把用户意图拆成任务图、写 prompt、声明验收条件。",
+      "owner": "调用方（DSH 会话 / 编排者本人）",
+      "code": [
+        "orchestrator/plans/*.json"
+      ],
+      "may": [
+        "写 plan JSON",
+        "声明 affinity / runtime / expect",
+        "读进度与产物"
+      ],
+      "must_not": [
+        "决定某个依赖是否已满足",
+        "直接改台账状态",
+        "直接调 gateway HTTP",
+        "决定任务落在哪台机器"
+      ],
+      "why": "让 LLM 判定「依赖满足了吗」是不可靠的：它会看错、会幻觉、会前后不一致。用图逻辑判是确定性的。"
+    },
+    {
+      "id": "L1",
+      "name": "控制面（Windows）",
+      "what": "接计划、判就绪、选节点、发任务、收结果、验收、退避重试、落台账。",
+      "owner": "orchestrator/orchestrator.mjs",
+      "code": [
+        "bin/ap.mjs",
+        "bin/start.mjs",
+        "sdk/index.mjs",
+        "sdk/mcp.mjs",
+        "orchestrator/orchestrator.mjs",
+        "orchestrator/observe.mjs",
+        "orchestrator/validate-plans.mjs",
+        "orchestrator/events.mjs",
+        "orchestrator/lease.mjs",
+        "orchestrator/console/server.mjs",
+        "orchestrator/console/static/app.js",
+        "orchestrator/artifact-pull.mjs",
+        "core/ports.mjs",
+        "core/agents.mjs",
+        "core/i18n.mjs"
+      ],
+      "may": [
+        "读写自己的台账",
+        "决定 route",
+        "推进状态到 completed/failed/cancelled",
+        "发起重试",
+        "在 verifying 上判定验收谓词，并把结论回写给节点",
+        "订阅节点事件流（推送只是提示，权威状态仍靠拉取）",
+        "把联系不上的在飞任务标成 suspect（不等于失败，不重试）",
+        "对外提供 Web 控制台（只读台账 + 复用 core/sse.mjs 推事件 + 经 gateway 读节点）",
+        "决定任务由哪个助手跑（按 agents.json 的规则表确定性选择）",
+        "一条命令起控制台并等它真的能答（不代替控制台跑计划）",
+        "对外提供 SDK 与 MCP 工具（只做客户端：读走 /api/*，写只写 L0 的 plan 文件）"
+      ],
+      "must_not": [
+        "启动 runtime 进程（必须经 core/acp.mjs 或由节点执行）",
+        "解析 gateway 的 SQLite",
+        "自己执行用户命令（shell 任务除外，且仅 local_shell）",
+        "自己判「依赖是否满足」（交给 core/plan.mjs 的图逻辑）",
+        "自己铸造或续期执行租约",
+        "自拼 SSE 帧（只能在 core/sse.mjs 里）",
+        "自己执行用户命令（控制台的「运行」只能 spawn 编排器）",
+        "用 LLM 决定 agent（判定必须可重放，否则两次派发落在不同助手上）",
+        "在 SDK 里重算关键路径 / 并行度（统计只有 observe.mjs 一处，别处再算一遍必然漂移）"
+      ],
+      "why": "控制面一旦直接摸执行细节，就再也无法在 Mac 缺失时降级。"
+    },
+    {
+      "id": "L2",
+      "name": "协议层",
+      "what": "定义 Task / Plan / Execution / Event / Result 的字段、状态机、错误分类。",
+      "owner": "protocol/",
+      "code": [
+        "protocol/schemas/*.json",
+        "protocol/semantics.json",
+        "protocol/semantic.mjs",
+        "protocol/semantic.py"
+      ],
+      "may": [
+        "校验",
+        "补默认值",
+        "归一化 key 顺序",
+        "把失败文本分类"
+      ],
+      "must_not": [
+        "做 IO",
+        "做路由",
+        "推进状态",
+        "知道任何一台机器的存在"
+      ],
+      "why": "它是两端的共同语言。一旦它开始懂业务，两端就又各写一套了。"
+    },
+    {
+      "id": "L3",
+      "name": "执行节点（Mac）",
+      "what": "收任务、排队、跑 runtime、发事件、存产物、崩溃后能恢复（一个进程三个监听口）。",
+      "owner": "nodes/mac/agent.mjs",
+      "code": [
+        "nodes/mac/agent.mjs",
+        "nodes/mac/store.mjs",
+        "nodes/mac/artifacts.mjs",
+        "nodes/mac/upload.mjs"
+      ],
+      "may": [
+        "推进自己的 status 到 running",
+        "工作做完后挂成 verifying（声明了验收谓词时）",
+        "在收到 /resolve_verification 后落 completed/failed",
+        "发事件",
+        "登记产物",
+        "对外提供事件流 GET /events（回放 + 实时订阅，since 作游标）",
+        "接收控制面推送的部署包（只进 UPLOAD_ROOTS 白名单内的路径）"
+      ],
+      "must_not": [
+        "决定任务该不该给它（路由是 L1 的事）",
+        "读 plan 文件",
+        "自己判验收谓词（谓词判定属控制面，节点只如实上报原文）",
+        "修改别的节点的台账",
+        "主动向控制面推送（当前是拉模型）",
+        "把上传落到白名单以外的任意路径"
+      ],
+      "why": "节点本分是「把给我的活干完并如实上报」。它一旦参与路由，横向扩节点就会打架。"
+    },
+    {
+      "id": "L4",
+      "name": "Runtime 适配层",
+      "what": "把「跑一次 agent」封装成统一调用：spawn、握手、发 prompt、收流、取消、销毁；两个平台共用同一份实现。",
+      "owner": "core/acp.mjs（两端共用）+ nodes/*/ 适配器",
+      "code": [
+        "core/acp.mjs",
+        "core/sse.mjs",
+        "nodes/win/local-dsh.mjs",
+        "nodes/mac/runtime-acp.mjs",
+        "nodes/mac/runtime-shell.mjs",
+        "core/worktree.mjs"
+      ],
+      "may": [
+        "spawn dsh --profile acp",
+        "说 JSON-RPC",
+        "超时后杀进程",
+        "为一次执行准备独立工作树（core/worktree.mjs）"
+      ],
+      "must_not": [
+        "决定任务成功还是失败（验收是 L1 的事）",
+        "理解 prompt 内容",
+        "自己拼 git worktree 命令（换目录/换分支只会在一处改）"
+      ],
+      "why": "把「跑完了」和「跑对了」分开，才能换 runtime 而不改验收逻辑。"
+    },
+    {
+      "id": "L5",
+      "name": "Worker",
+      "what": "真正干活的 agent 进程（dsh acp / zsh）。",
+      "owner": "操作系统",
+      "code": [],
+      "may": [
+        "执行",
+        "产出文件"
+      ],
+      "must_not": [
+        "改台账",
+        "发协议事件（由 L4 代发）"
+      ],
+      "why": "worker 是消耗品，随时可被杀。它不该持有任何需要被保存的状态。"
+    }
+  ],
+  "ownership": {
+    "plan": "L0 写，L1 读，其他人不许碰",
+    "task.status": "L1 与 L3 各自持有自己的视图，谁都不许改对方的名字",
+    "route": "仅 L1",
+    "execution_id": "仅 L3（每次尝试新建）",
+    "event.seq": "仅产生该事件的节点",
+    "error_class": "仅 L2 的 classifyError 产出，禁止任何一侧内联判定",
+    "artifacts": "L3 登记，L1 拉取，L2 只描述格式",
+    "worktree": "L4 建与删，L1 只记账与展示，禁止跨任务合并（合并是人的决定）",
+    "agent": "core/agents.mjs 判（声明表 + 规则），L1 用它，L3 只透传到 --profile",
+    "language": {
+      "owner": "core/i18n.mjs",
+      "claim": "界面语言（zh/en）只由 core/i18n.mjs 解析；其它文件不得自己读 LANG/AP_LANG 环境变量",
+      "rule": "R24"
+    }
+  },
+  "rules": [
+    {
+      "id": "R1",
+      "claim": "路由只在控制面：节点不得内联平台标记表",
+      "path": "nodes/mac/agent.mjs",
+      "pattern": "MAC_MARKERS|WIN_MARKERS",
+      "must": "absent"
+    },
+    {
+      "id": "R2",
+      "claim": "计划只属于决策层：节点不得读 plan 文件",
+      "path": "nodes/mac/agent.mjs",
+      "pattern": "plans/|plan\\.json",
+      "must": "absent"
+    },
+    {
+      "id": "R3",
+      "claim": "runtime 只能由适配层启动：控制面不得自己 spawn acp 或拼 --profile",
+      "path": "{orchestrator/orchestrator.mjs,bin/ap.mjs}",
+      "pattern": "AcpSession|runAcpOnce|spawnEntry|--profile",
+      "must": "absent"
+    },
+    {
+      "id": "R5",
+      "claim": "节点是被动的：不得向控制面发起请求",
+      "path": "nodes/mac/agent.mjs",
+      "pattern": "GW_URL|orchestrator",
+      "must": "absent"
+    },
+    {
+      "id": "R6",
+      "claim": "凭据不得进协议层（token / Bearer / 硬编码密钥）",
+      "path": "protocol/{schemas,semantics.json,semantic.mjs,semantic.py,test}",
+      "pattern": "Bearer\\s|X-DSH-Token|gw-[0-9a-f]{16}|MAC_MCP_ALLOWED_HOSTS",
+      "must": "absent"
+    },
+    {
+      "id": "R4",
+      "claim": "错误分类必须走语义层：两端都要调用 classifyError",
+      "path": "{nodes/mac/agent.mjs,orchestrator/orchestrator.mjs}",
+      "pattern": "classifyError|classify_error",
+      "must": "present"
+    },
+    {
+      "id": "R7",
+      "claim": "语义引擎必须声明协议版本",
+      "path": "protocol/{semantic.mjs,semantic.py}",
+      "pattern": "PROTOCOL_VERSION",
+      "must": "present"
+    },
+    {
+      "id": "R8",
+      "claim": "每份 schema 必须有 dsh:// 内部 id",
+      "path": "protocol/schemas",
+      "pattern": "dsh://agent-protocol/",
+      "must": "present"
+    },
+    {
+      "id": "R9",
+      "claim": "验收判定只在控制面：节点不得自己评估 expect 谓词",
+      "path": "nodes/mac/agent.mjs",
+      "pattern": "function validate\\b|validatePlan|expected_but",
+      "must": "absent"
+    },
+    {
+      "id": "R10",
+      "claim": "SSE 帧格式只在一处定义：控制面不得自己拼 text/event-stream（两端各写一份必然漂移）",
+      "path": "{orchestrator/orchestrator.mjs,orchestrator/observe.mjs,orchestrator/console,bin/ap.mjs,sdk}",
+      "pattern": "text/event-stream|data: ",
+      "must": "absent"
+    },
+    {
+      "id": "R11",
+      "claim": "事件只是提示：节点不得替控制面做判定（推送里不能带 verdict 类结论）",
+      "path": "nodes/mac/agent.mjs",
+      "pattern": "verdict\\s*:",
+      "must": "absent"
+    },
+    {
+      "id": "R12",
+      "claim": "租约只由节点铸造：控制面不得自己判定「执行还是活的」，也不得自己续期",
+      "path": "{orchestrator/orchestrator.mjs,orchestrator/observe.mjs,orchestrator/events.mjs,orchestrator/lease.mjs,orchestrator/cli.mjs,orchestrator/selfcheck.mjs}",
+      "pattern": "lease_until\\s*=|startLease\\(",
+      "must": "absent"
+    },
+    {
+      "id": "R13",
+      "claim": "失联不是终态：suspect 不得进任何终态集合（否则「不知道」被当成「已结束」）",
+      "path": "{core/plan.mjs,nodes/mac/store.mjs}",
+      "pattern": "(TERMINAL|TERMINAL_STATUS)\\\\s*=[^\\\\n]*(suspect|SUSPECT)",
+      "must": "absent"
+    },
+    {
+      "id": "R14",
+      "claim": "suspect 必须能被人看见：观察层要认这个状态，否则它在界面上等于不存在",
+      "path": "orchestrator/observe.mjs",
+      "pattern": "suspect",
+      "must": "present"
+    },
+    {
+      "id": "R15",
+      "claim": "worktree 命令只在一处：控制面与节点都不得自己拼 git worktree（各自拼必然在 base 提交/分支命名上分叉）",
+      "path": "{orchestrator/orchestrator.mjs,orchestrator/observe.mjs,orchestrator/cli.mjs,nodes/mac/agent.mjs,nodes/mac/runtime-acp.mjs,nodes/mac/runtime-shell.mjs}",
+      "pattern": "worktree['\\\"]?,\\s*['\\\"](add|remove|list|prune)",
+      "must": "absent"
+    },
+    {
+      "id": "R16",
+      "claim": "隔离失败不得静默回落：两端都必须把 worktree_unavailable 当失败报出来，而不是在共享工作区里继续跑",
+      "path": "{orchestrator/orchestrator.mjs,nodes/mac/agent.mjs}",
+      "pattern": "worktree_unavailable",
+      "must": "present"
+    },
+    {
+      "id": "R17",
+      "claim": "落盘只在一处：节点不自己实现流式写盘（半截文件、大小上限、临时文件改名会各自漏）",
+      "path": "nodes/mac/agent.mjs",
+      "pattern": "createWriteStream",
+      "must": "absent"
+    },
+    {
+      "id": "R18",
+      "claim": "上传白名单必须是「目录 + 分隔符」比较，不能是字符串前缀（~/AgentPlatform2 会被 ~/AgentPlatform 放行）",
+      "path": "nodes/mac/upload.mjs",
+      "pattern": "path.sep",
+      "must": "present"
+    },
+    {
+      "id": "R20",
+      "claim": "控制台的「运行」只能是 spawn 编排器，不得自己 exec 用户命令（否则它就是第四个执行体）",
+      "path": "orchestrator/console/server.mjs",
+      "pattern": "\\bexec(Sync)?\\(|\\bspawnSync\\(|cmd\\.exe|powershell|/bin/sh",
+      "must": "absent"
+    },
+    {
+      "id": "R21",
+      "claim": "产物落盘只在一处：控制台与 CLI 都调 artifact-pull，不得自己 writeFileSync（越界校验会各写一份）",
+      "path": "{orchestrator/observe.mjs,orchestrator/console/server.mjs}",
+      "pattern": "writeFileSync|createWriteStream",
+      "must": "absent"
+    },
+    {
+      "id": "R22",
+      "claim": "前端零依赖零构建：不得引 CDN 或 node_modules（仓库 runtime deps 为 0，谁都不想为了刷新按钮装一套打包器）",
+      "path": "orchestrator/console/static/app.js",
+      "pattern": "cdn\\.|unpkg|jsdelivr|node_modules",
+      "must": "absent"
+    },
+    {
+      "id": "R23",
+      "claim": "「谁来跑」只有一处判定：控制面与节点不得自带默认 agent 或规则表（连注释里都不该把它写成这里的事）",
+      "path": "{orchestrator/orchestrator.mjs,nodes}",
+      "pattern": "default_agent|agents\\.json",
+      "must": "absent"
+    },
+    {
+      "id": "R24",
+      "claim": "语言解析只有一处：谁都不许自己读 LANG / LC_ALL 环境变量，或硬写 --lang 的默认值（两处解析必然分叉，一个说英文一个说中文）",
+      "path": "{bin/ap.mjs,bin/start.mjs,deploy/check.mjs,orchestrator/console/server.mjs,orchestrator/console/static/app.js,orchestrator/orchestrator.mjs,orchestrator/observe.mjs,sdk}",
+      "pattern": "process\\.env\\.(LANG|LC_ALL|LC_MESSAGES|AP_LANG)\\s*(\\|\\||\\?\\?|\\?)",
+      "must": "absent"
+    },
+    {
+      "id": "R25",
+      "claim": "一键启动只做控制台做不到的四件事（选端口、等 /api/meta 能答、开浏览器、收尾）；它不得自己 spawn 编排器、碰 ACP、或拼 SSE —— 那三件事各有各的主人",
+      "path": "{bin/start.mjs}",
+      "pattern": "orchestrator\\.mjs|AcpSession|runAcpOnce|text/event-stream",
+      "must": "absent"
+    },
+    {
+      "id": "R26",
+      "claim": "SDK 只当客户端：不自己调度（orchestrator）、不读台账（core/ledger）、不重算统计（criticalPath）—— 一旦它自己算，同一个计划会有两个答案",
+      "path": "{sdk}",
+      "pattern": "orchestrator\\.mjs|core/ledger\\.mjs|AcpSession|runAcpOnce|criticalPath\\(",
+      "must": "absent"
+    },
+    {
+      "id": "R27",
+      "claim": "MCP 适配器只往 stdout 写帧：日志走 stderr，一行 console.log 就足以让宿主按 JSON-RPC 解析失败而断开整条连接",
+      "path": "{sdk/mcp.mjs}",
+      "pattern": "console\\.log\\(",
+      "must": "absent"
+    },
+    {
+      "id": "R28",
+      "claim": "计划装载的判断只有 core/plan.mjs 一处（loadPlan / checkPlanDoc）：协议 strict 必须先于补内部 id，图校验必须在 schema 之后。谁要判断「这份计划能不能跑」就调它，自己拼一遍必然漏一层或把顺序写反",
+      "path": "{bin/ap.mjs,orchestrator/console/server.mjs,orchestrator/orchestrator.mjs,orchestrator/validate-plans.mjs,sdk/index.mjs}",
+      "pattern": "validatePlan\\(|checkGraph\\(",
+      "must": "absent"
+    },
+    {
+      "id": "R29",
+      "claim": "终端列宽只有 core/text.mjs 一处实现（dw/pad）；两边各写一份，同一张表在 ap 与启动器里就会差一列",
+      "path": "{bin/ap.mjs,bin/start.mjs}",
+      "pattern": "function (dw|pad|width)\\(",
+      "must": "absent"
+    }
+  ]
+}

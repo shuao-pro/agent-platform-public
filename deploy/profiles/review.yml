@@ -1,0 +1,24 @@
+# 只读评审 agent 的 patch 叠层：跑在 acp profile 之上，把会话权限收到只读。
+#
+# 为什么是"拒掉写操作"而不是"在 prompt 里请求不要写"：
+# prompt 是建议，权限是边界。评审任务最常见的坏结果是它顺手把文件改了，
+# 于是"评审结论"和"被评审的代码"混在一起，事后无法判断谁改的。
+#
+# 为什么还要自己声明 presets：
+# dsh 只有两个内置 preset（workspace-write / danger-full-access），
+# `defaultPreset: read-only` 如果没有同名定义，启动时只打一行 warning
+# （"1 entry did not activate"）就继续跑——会话照常起来，权限是默认的
+# 那个。实测过：这样的"只读评审"能把文件写出来。所以这里显式定义一个
+# read-only preset（sandbox=read-only 才是真的拒绝写，不是询问）。
+#
+# 用法（控制面/节点按 agents.json 的 patch 字段自动带上）：
+#   dsh --profile acp --patch deploy/profiles/review.yml
+- id: permission
+  config:
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: never
+        name: read-only
+        description: 只读评审：能读、能跑只读命令，写操作直接拒绝（不询问，因为没有人可以问）
+    defaultPreset: read-only

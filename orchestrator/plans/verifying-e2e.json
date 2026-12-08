@@ -1,0 +1,32 @@
+{
+  "plan_id": "verifying-e2e",
+  "max_concurrency": 3,
+  "max_runtime_s": 300,
+  "retry_on_validation": false,
+  "tasks": [
+    {
+      "task_id": "mac-pass",
+      "runtime": "shell",
+      "affinity": "mac",
+      "prompt": "echo VERIFY_MAC_PASS_7f3a",
+      "expect": "VERIFY_MAC_PASS_7f3a",
+      "timeout_s": 60
+    },
+    {
+      "task_id": "mac-fail",
+      "runtime": "shell",
+      "affinity": "mac",
+      "prompt": "echo actual_wrong_output",
+      "expect": "expected_but_absent_9c1e",
+      "timeout_s": 60,
+      "max_attempts": 2
+    },
+    {
+      "task_id": "win-pass",
+      "runtime": "local_shell",
+      "prompt": "echo VERIFY_WIN_PASS_2b8d",
+      "expect": "VERIFY_WIN_PASS_2b8d",
+      "timeout_s": 60
+    }
+  ]
+}

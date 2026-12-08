@@ -1,0 +1,29 @@
+{
+  "plan_id": "auto-route",
+  "max_concurrency": 3,
+  "max_runtime_s": 600,
+  "tasks": [
+    {
+      "task_id": "generic",
+      "runtime": "auto",
+      "prompt": "Reply with exactly: ROUTED_LOCAL",
+      "expect": "ROUTED_LOCAL",
+      "timeout_s": 300
+    },
+    {
+      "task_id": "mac-flavor",
+      "runtime": "auto",
+      "prompt": "You are on macOS. Run nothing; just answer with exactly: ROUTED_MAC after considering /Users/ paths and sw_vers.",
+      "expect": "ROUTED_MAC",
+      "timeout_s": 300
+    },
+    {
+      "task_id": "forced-mac",
+      "runtime": "auto",
+      "affinity": "mac",
+      "prompt": "Reply with exactly: FORCED_MAC",
+      "expect": "FORCED_MAC",
+      "timeout_s": 300
+    }
+  ]
+}

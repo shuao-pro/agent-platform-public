@@ -1,0 +1,104 @@
+{
+  "plan_id": "sse-latency",
+  "max_concurrency": 1,
+  "max_runtime_s": 180,
+  "tasks": [
+    {
+      "task_id": "step1",
+      "runtime": "shell",
+      "prompt": "echo STEP_1_OK",
+      "expect": "STEP_1_OK",
+      "timeout_s": 30
+    },
+    {
+      "task_id": "step2",
+      "runtime": "shell",
+      "prompt": "echo STEP_2_OK",
+      "expect": "STEP_2_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step1"
+      ]
+    },
+    {
+      "task_id": "step3",
+      "runtime": "shell",
+      "prompt": "echo STEP_3_OK",
+      "expect": "STEP_3_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step2"
+      ]
+    },
+    {
+      "task_id": "step4",
+      "runtime": "shell",
+      "prompt": "echo STEP_4_OK",
+      "expect": "STEP_4_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step3"
+      ]
+    },
+    {
+      "task_id": "step5",
+      "runtime": "shell",
+      "prompt": "echo STEP_5_OK",
+      "expect": "STEP_5_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step4"
+      ]
+    },
+    {
+      "task_id": "step6",
+      "runtime": "shell",
+      "prompt": "echo STEP_6_OK",
+      "expect": "STEP_6_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step5"
+      ]
+    },
+    {
+      "task_id": "step7",
+      "runtime": "shell",
+      "prompt": "echo STEP_7_OK",
+      "expect": "STEP_7_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step6"
+      ]
+    },
+    {
+      "task_id": "step8",
+      "runtime": "shell",
+      "prompt": "echo STEP_8_OK",
+      "expect": "STEP_8_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step7"
+      ]
+    },
+    {
+      "task_id": "step9",
+      "runtime": "shell",
+      "prompt": "echo STEP_9_OK",
+      "expect": "STEP_9_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step8"
+      ]
+    },
+    {
+      "task_id": "step10",
+      "runtime": "shell",
+      "prompt": "echo STEP_10_OK",
+      "expect": "STEP_10_OK",
+      "timeout_s": 30,
+      "depends_on": [
+        "step9"
+      ]
+    }
+  ]
+}

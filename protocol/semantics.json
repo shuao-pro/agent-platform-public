@@ -1,0 +1,174 @@
+{
+  "version": "1.0.0",
+  "description": "两个端共用的语义表。任何一侧改这里，另一侧行为随之改变——不需要改代码。",
+  "status": {
+    "pending": {
+      "terminal": false,
+      "owner": "control",
+      "next": [
+        "queued",
+        "cancelled"
+      ],
+      "meaning": "依赖未满足或等待重试退避"
+    },
+    "queued": {
+      "terminal": false,
+      "owner": "node",
+      "next": [
+        "running",
+        "cancelled",
+        "suspect"
+      ],
+      "meaning": "已落到节点，等 worker 取"
+    },
+    "running": {
+      "terminal": false,
+      "owner": "node",
+      "next": [
+        "verifying",
+        "completed",
+        "failed",
+        "cancelled",
+        "suspect"
+      ],
+      "meaning": "runtime 正在执行"
+    },
+    "verifying": {
+      "terminal": false,
+      "owner": "control",
+      "next": [
+        "completed",
+        "failed"
+      ],
+      "meaning": "声称完成，验收未通过前不算完成"
+    },
+    "completed": {
+      "terminal": true,
+      "owner": "control",
+      "next": [],
+      "meaning": "验收通过"
+    },
+    "failed": {
+      "terminal": true,
+      "owner": "control",
+      "next": [],
+      "meaning": "重试耗尽或不可重试"
+    },
+    "cancelled": {
+      "terminal": true,
+      "owner": "control",
+      "next": [],
+      "meaning": "被上游取消（含依赖失败级联）"
+    },
+    "suspect": {
+      "terminal": false,
+      "owner": "control",
+      "next": [
+        "running",
+        "failed",
+        "queued"
+      ],
+      "meaning": "心跳丢失，可恢复态；不等于失败"
+    }
+  },
+  "event_types": [
+    "task.accepted",
+    "task.queued",
+    "task.started",
+    "task.verifying",
+    "task.completed",
+    "task.failed",
+    "task.cancelled",
+    "task.exception",
+    "task.artifacts",
+    "task.retrying",
+    "task.retried",
+    "worker.heartbeat",
+    "worker.registered",
+    "worker.suspect",
+    "runtime.ready",
+    "session.opened",
+    "session.finished",
+    "shell.exit"
+  ],
+  "event_type_patterns": [
+    "^runtime\\.[a-z_]+$",
+    "^session\\.[a-z_]+$"
+  ],
+  "event_type_note": "枚举之外的命名必须命中 event_type_patterns，否则视为协议违规。",
+  "error_classes": [
+    {
+      "class": "timeout",
+      "retryable": true,
+      "patterns": [
+        "acp timeout",
+        "local runtime timed out",
+        "timed out",
+        "timeout",
+        "timeouterror",
+        "etimedout",
+        "exit=124"
+      ]
+    },
+    {
+      "class": "network",
+      "retryable": true,
+      "patterns": [
+        "econnrefused",
+        "econnreset",
+        "enetunreach",
+        "eai_again",
+        "socket hang up",
+        "fetch failed",
+        "peer_not_allowed",
+        "502 bad gateway",
+        "connection refused",
+        "network"
+      ]
+    },
+    {
+      "class": "semantic",
+      "retryable": false,
+      "patterns": [
+        "did not match",
+        "missing ",
+        "stop_reason=",
+        "validation failed",
+        "unsupported_native_action",
+        "worktree_unavailable"
+      ]
+    },
+    {
+      "class": "tool",
+      "retryable": true,
+      "patterns": [
+        "exit=",
+        "spawn failed",
+        "command not found",
+        "no such file or directory",
+        "unknown runtime",
+        "permission denied",
+        "not found"
+      ]
+    }
+  ],
+  "error_class_default": {
+    "class": "unknown",
+    "retryable": false
+  },
+  "error_class_rule": "按数组顺序首个命中者生效（小写子串匹配）。未知一律 unknown 且不重试——宁可人工看一眼，也不烧配额。",
+  "retry": {
+    "base_ms": 2000,
+    "max_ms": 20000,
+    "max_attempts": 3,
+    "jitter_ratio": 0.5,
+    "formula": "min(max_ms, base_ms * 2^(attempt-1)) + rand()*floor(min(...)/2)"
+  },
+  "retry_note": "semantic 类重试是浪费：同样的 prompt 会得到同样的错。只对 timeout/network/tool 退避。",
+  "lease": {
+    "ttl_ms": 60000,
+    "heartbeat_ms": 10000,
+    "suspect_after_ms": 45000,
+    "note": "节点每 heartbeat_ms 续一次租，ttl 必须显著大于心跳间隔，否则网络抖一下就误判。控制面连续 suspect_after_ms 拿不到活心跳就把任务标成 suspect —— 失联不等于失败：活还在节点上跑，恢复后接着等，绝不重试（重试等于把同一份副作用再放一遍）。两个数都从这里读，两端不许各写一份。"
+  }
+}

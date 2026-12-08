@@ -1,0 +1,124 @@
+name: ci
+
+# 只跑「不需要第二台机器」的基线：协议契约、双实现一致性、语法、计划合法性。
+# selfcheck 与 deploy/check.mjs 需要真实 Mac 节点，属部署验收，不在 CI 里跑。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  protocol:
+    name: protocol contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 必须 ≥24：验收态回归会 import nodes/mac/store.mjs，它用 node:sqlite。
+      # 22.5.1 实测直接 ERR_UNKNOWN_BUILTIN_MODULE（该版本需 --experimental-sqlite）。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # 一个写错的 import 也应在 CI 里立刻变红，而不是等部署时才发现。
+      - name: syntax check every .mjs
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            node --check "$f" || fail=1
+          done < <(git ls-files '*.mjs')
+          exit $fail
+
+      # 分层边界：core/ 不许反向依赖 nodes/，控制面不许直接 spawn acp。
+      - name: layer boundaries
+        run: node protocol/check-boundaries.mjs
+
+      # 计划装载与终端列宽：R28/R29 挡「又写了一份」，这里挡「唯一那份写错了」。
+      # 尤其是装载顺序（协议 strict 先于补内部 id）——反了不会报错，只会静默降级。
+      - name: plan loading
+        run: node core/test/plan.mjs
+
+      # 统一入口 ap：动作表、计划名解析、退出码、--json 形状。
+      # 它自己不干活（全部委托），所以这里只钉「转发有没有转歪」——
+      # 尤其是退出码：脚本里 `ap run ... || exit` 完全依赖它原样透传。
+      - name: cli entry (ap)
+        run: node bin/test/cli.mjs
+
+      # 一键启动：选端口（被占就往后找）、等 /api/meta 真能答、信号后端口归还。
+      # 它绑的是 0 号端口探到的空闲口，跑完就还回去 —— 不会和别的应用抢。
+      - name: one-click start
+        run: node bin/test/start.mjs
+
+      # SDK：只当客户端（不调度、不读台账、不算统计），MCP 适配器的 stdout 只有帧。
+      - name: sdk (js + mcp)
+        run: |
+          node sdk/test/sdk.mjs
+          node sdk/test/mcp.mjs
+
+      - name: i18n (zh/en)
+        run: node core/test/i18n.mjs
+
+      # 「这个任务由哪个助手跑」是确定性的选择，不是运行期猜出来的：
+      # 优先级、能力边界、声明表写坏时是否立刻拒绝，都在这一层钉住。
+      - name: agent selection
+        run: |
+          node core/test/agents.mjs
+          node orchestrator/test/agents-e2e.mjs
+
+      # JS 与 Python 两套实现必须逐字节一致 —— 这是协议层唯一的真正约束。
+      - name: protocol parity (js vs python)
+        run: |
+          python3 --version
+          node protocol/test/parity.mjs
+
+      # Python 侧入口（protocol/cli.py）：两套实现必须对同一份数据给同一个结论。
+      # 顺带钉住「计划文件用 task_id 而不是内部 id」——不这么钉，任何不经
+      # core/plan.mjs 的消费者都会看到全盘非法，而 CI 依然全绿。
+      - name: python cli
+        run: node protocol/test/python_cli.mjs
+
+      # 正向计划全过 + plans/invalid/ 负样本全拒，两个方向都验。
+      - name: plans validate against protocol
+        run: node orchestrator/validate-plans.mjs
+
+      # 「跑完 != 跑对」的回归网：验收态语义、下游不放行、重启不重跑。
+      - name: verifying semantics
+        run: node orchestrator/test/verifying.mjs
+
+      # 事件层：帧编解码对偶、只订阅新事件、去重、断线重连、降级。
+      # 这几条一旦退化，表现都是「连上了但收不到事件」或「丢一段事件」。
+      - name: event stream
+        run: |
+          node core/test/sse.mjs
+          node nodes/mac/test/events.mjs
+          node orchestrator/test/events-connect.mjs
+
+      # 租约层：节点侧铸造/续租/归还，控制面对失联的判定（不重试、不释放 in-flight）。
+      # 最后一条是端到端：假节点心跳停掉再恢复，确认状态真的进台账、且只提交一次。
+      - name: lease and suspect
+        run: |
+          node nodes/mac/test/lease.mjs
+          node orchestrator/test/lease.mjs
+          node orchestrator/test/lease-e2e.mjs
+
+      # 隔离层：两个任务写同一个文件名必须互不覆盖，且主工作区一个字节都不动。
+      # 单测钉 createWorktree 的语义，e2e 钉它被接进循环之后真的隔离了。
+      - name: worktree isolation
+        run: |
+          node core/test/worktree.mjs
+          node orchestrator/test/worktree-e2e.mjs
+
+      # Web 控制台：静态服务、JSON API、SSE 首帧、鉴权、以及两条路径穿越。
+      # 控制台是唯一面向人的入口，一个 ?path=../../.credentials.yaml 就能读走宿主机密。
+      - name: web console
+        run: node orchestrator/console/test/console.mjs
+
+      # 部署上传与重跑语义。两条都是「错了也不报错」的类型：
+      # 白名单写成前缀比较会放过 ~/AgentPlatform2；重跑继承上一次 cwd 会让
+      # 同名任务（两个计划都有 "verify"）稳定地跑进别人的目录里。
+      - name: deploy upload and rerun semantics
+        run: |
+          node nodes/mac/test/upload.mjs
+          node nodes/mac/test/rerun.mjs

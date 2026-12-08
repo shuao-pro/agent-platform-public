@@ -1,0 +1,24 @@
+{
+  "plan_id": "resume-demo",
+  "max_concurrency": 1,
+  "max_runtime_s": 600,
+  "tasks": [
+    {
+      "task_id": "slow",
+      "runtime": "shell",
+      "prompt": "sleep 12; echo SLOW_DONE",
+      "expect": "SLOW_DONE",
+      "timeout_s": 120
+    },
+    {
+      "task_id": "next",
+      "runtime": "shell",
+      "prompt": "echo NEXT_DONE",
+      "expect": "NEXT_DONE",
+      "timeout_s": 60,
+      "depends_on": [
+        "slow"
+      ]
+    }
+  ]
+}

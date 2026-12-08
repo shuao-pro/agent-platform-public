@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dsh://agent-protocol/task/1.0.0",
+  "title": "Task",
+  "description": "调用方声明的一项工作。只描述要什么，不描述怎么做、在哪做。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "task_id",
+    "prompt"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200000
+    },
+    "runtime": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "dsh_next",
+        "shell",
+        "local_dsh",
+        "local_shell"
+      ],
+      "default": "auto"
+    },
+    "cwd": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "timeout_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 7200,
+      "default": 1800
+    },
+    "depends_on": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+      },
+      "maxItems": 64,
+      "default": []
+    },
+    "affinity": {
+      "type": "string",
+      "enum": [
+        "mac",
+        "windows"
+      ]
+    },
+    "expect": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "expect_regex": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "expect_flags": {
+      "type": "string",
+      "pattern": "^[gimsuy]*$",
+      "default": ""
+    },
+    "max_attempts": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 3
+    },
+    "agent": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "require_artifacts": {
+      "type": "boolean",
+      "default": false
+    },
+    "isolate": {
+      "type": "boolean",
+      "default": false,
+      "description": "为 true 时该任务在独立 git worktree 里执行：从同一提交起步、独立分支，任务之间互不覆盖。要求 cwd 位于 git 仓库内。"
+    }
+  }
+}

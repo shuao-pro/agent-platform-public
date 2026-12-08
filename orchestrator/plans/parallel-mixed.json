@@ -1,0 +1,35 @@
+{
+  "plan_id": "parallel-mixed",
+  "max_concurrency": 4,
+  "max_runtime_s": 600,
+  "tasks": [
+    {
+      "task_id": "mac-a",
+      "runtime": "dsh_next",
+      "prompt": "Reply with exactly: MAC_A",
+      "expect": "MAC_A",
+      "timeout_s": 300
+    },
+    {
+      "task_id": "mac-b",
+      "runtime": "dsh_next",
+      "prompt": "Reply with exactly: MAC_B",
+      "expect": "MAC_B",
+      "timeout_s": 300
+    },
+    {
+      "task_id": "win-a",
+      "runtime": "local_dsh",
+      "prompt": "Reply with exactly: WIN_A",
+      "expect": "WIN_A",
+      "timeout_s": 300
+    },
+    {
+      "task_id": "win-b",
+      "runtime": "local_shell",
+      "prompt": "echo WIN_B",
+      "expect": "WIN_B",
+      "timeout_s": 60
+    }
+  ]
+}

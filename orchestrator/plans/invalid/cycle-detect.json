@@ -1,0 +1,21 @@
+{
+  "plan_id": "cycle-detect",
+  "tasks": [
+    {
+      "task_id": "a",
+      "runtime": "shell",
+      "prompt": "echo A",
+      "depends_on": [
+        "b"
+      ]
+    },
+    {
+      "task_id": "b",
+      "runtime": "shell",
+      "prompt": "echo B",
+      "depends_on": [
+        "a"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dsh://agent-protocol/execution/1.0.0",
+  "title": "Execution",
+  "description": "一次尝试。task_id 稳定，execution_id 每次新生成。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "execution_id",
+    "task_id",
+    "attempt",
+    "node_id",
+    "runtime",
+    "status"
+  ],
+  "properties": {
+    "execution_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "node_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "runtime": {
+      "type": "string",
+      "enum": [
+        "dsh_next",
+        "shell",
+        "local_dsh",
+        "local_shell"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "queued",
+        "running",
+        "verifying",
+        "completed",
+        "failed",
+        "cancelled",
+        "suspect"
+      ]
+    },
+    "session_id": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "started_at": {
+      "type": "number",
+      "minimum": 0
+    },
+    "finished_at": {
+      "type": "number",
+      "minimum": 0
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

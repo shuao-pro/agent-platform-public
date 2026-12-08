@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.dsh.llmbridge</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE__</string>
+    <string>__AGENT_HOME__/app/nodes/mac/llm-bridge.mjs</string>
+  </array>
+  <key>WorkingDirectory</key><string>__AGENT_HOME__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>DSH_AGENT_HOME</key><string>__AGENT_HOME__</string>
+    <key>DSH_LLM_PORT</key><string>8899</string>
+    <key>DSH_LLM_BIND</key><string>127.0.0.1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>__AGENT_HOME__/logs/llmbridge.log</string>
+  <key>StandardErrorPath</key><string>__AGENT_HOME__/logs/llmbridge.err.log</string>
+</dict>
+</plist>

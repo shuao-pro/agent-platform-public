@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "default_agent": "coder",
+  "note": "任务派给哪个助手。显式 agent > rules 第一条命中 > default_agent。capabilities 只用于提前拒绝做不到的组合，真正的边界在 profile（权限 preset + 工具白名单）。",
+  "agents": {
+    "coder": {
+      "profile": "acp",
+      "capabilities": [
+        "read",
+        "write",
+        "shell",
+        "git",
+        "web"
+      ],
+      "description": "默认执行者：能改仓库、能跑命令",
+      "description_en": "Default executor: may modify the repo and run commands"
+    },
+    "reviewer": {
+      "profile": "acp",
+      "patch": "deploy/profiles/review.yml",
+      "capabilities": [
+        "read",
+        "shell",
+        "git"
+      ],
+      "description": "只读评审：能读文件、能跑测试，写操作在 profile 层被拒",
+      "description_en": "Read-only reviewer: can read files and run tests; writes are denied by the profile"
+    }
+  },
+  "rules": [
+    {
+      "name": "review",
+      "agent": "reviewer",
+      "prompt": "^(?:review|audit|审查|评审|检查代码|评估一下)"
+    }
+  ]
+}

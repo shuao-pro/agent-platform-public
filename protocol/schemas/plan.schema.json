@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dsh://agent-protocol/plan/1.0.0",
+  "title": "Plan",
+  "description": "决策层（LLM）产出的任务图。控制面只读它，不改它。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plan_id",
+    "tasks"
+  ],
+  "properties": {
+    "plan_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "max_concurrency": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16,
+      "default": 4
+    },
+    "max_runtime_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 86400,
+      "description": "整个计划的墙钟预算，超时后不再派发新任务。"
+    },
+    "retry_on_validation": {
+      "type": "boolean",
+      "default": false,
+      "description": "谓词未满足（semantic 类）是否也重试。默认 false，遵循语义表。"
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "dsh://agent-protocol/task/1.0.0"
+      },
+      "minItems": 1,
+      "maxItems": 200
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "plan_id": "fail-propagation",
+  "max_concurrency": 2,
+  "max_runtime_s": 300,
+  "tasks": [
+    {
+      "task_id": "will-fail",
+      "runtime": "shell",
+      "prompt": "echo BROKEN; exit 7",
+      "expect": "NEVER_APPEARS",
+      "timeout_s": 60
+    },
+    {
+      "task_id": "blocked-child",
+      "runtime": "shell",
+      "prompt": "echo SHOULD_NOT_RUN",
+      "expect": "SHOULD_NOT_RUN",
+      "timeout_s": 60,
+      "depends_on": [
+        "will-fail"
+      ]
+    },
+    {
+      "task_id": "independent",
+      "runtime": "shell",
+      "prompt": "echo INDEPENDENT_OK",
+      "expect": "INDEPENDENT_OK",
+      "timeout_s": 60
+    }
+  ]
+}

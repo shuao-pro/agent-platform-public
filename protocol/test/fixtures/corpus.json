@@ -1,0 +1,371 @@
+[
+  {
+    "name": "task-minimal",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t1",
+      "prompt": "do it"
+    }
+  },
+  {
+    "name": "task-full",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t2",
+      "prompt": "list files",
+      "runtime": "shell",
+      "cwd": "/tmp",
+      "timeout_s": 30,
+      "depends_on": [
+        "t1"
+      ],
+      "affinity": "mac",
+      "expect": "ok",
+      "expect_regex": "^ok$",
+      "expect_flags": "i",
+      "max_attempts": 2,
+      "agent": "codex",
+      "require_artifacts": true
+    }
+  },
+  {
+    "name": "task-trim",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t3",
+      "prompt": "   padded   "
+    }
+  },
+  {
+    "name": "task-blank-prompt",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t4",
+      "prompt": "   "
+    }
+  },
+  {
+    "name": "task-bad-id",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "-nope",
+      "prompt": "x"
+    }
+  },
+  {
+    "name": "task-bad-runtime",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t5",
+      "prompt": "x",
+      "runtime": "kubernetes"
+    }
+  },
+  {
+    "name": "task-timeout-high",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t6",
+      "prompt": "x",
+      "timeout_s": 99999
+    }
+  },
+  {
+    "name": "task-timeout-low",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t7",
+      "prompt": "x",
+      "timeout_s": 0
+    }
+  },
+  {
+    "name": "task-timeout-float",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t8",
+      "prompt": "x",
+      "timeout_s": 1.5
+    }
+  },
+  {
+    "name": "task-unknown-field",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t9",
+      "prompt": "x",
+      "colour": "red"
+    }
+  },
+  {
+    "name": "task-unknown-relaxed",
+    "kind": "task",
+    "strict": false,
+    "input": {
+      "task_id": "t10",
+      "prompt": "x",
+      "colour": "red"
+    }
+  },
+  {
+    "name": "task-missing-required",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "prompt": "x"
+    }
+  },
+  {
+    "name": "task-not-object",
+    "kind": "task",
+    "strict": true,
+    "input": "just a string"
+  },
+  {
+    "name": "task-bad-regex-flags",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t11",
+      "prompt": "x",
+      "expect_flags": "q"
+    }
+  },
+  {
+    "name": "plan-minimal",
+    "kind": "plan",
+    "strict": true,
+    "input": {
+      "plan_id": "p",
+      "tasks": [
+        {
+          "task_id": "a",
+          "prompt": "one"
+        }
+      ]
+    }
+  },
+  {
+    "name": "plan-empty",
+    "kind": "plan",
+    "strict": true,
+    "input": {
+      "plan_id": "p",
+      "tasks": []
+    }
+  },
+  {
+    "name": "plan-two",
+    "kind": "plan",
+    "strict": true,
+    "input": {
+      "plan_id": "p2",
+      "max_concurrency": 2,
+      "tasks": [
+        {
+          "task_id": "a",
+          "prompt": "one"
+        },
+        {
+          "task_id": "b",
+          "prompt": "two",
+          "depends_on": [
+            "a"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "plan-bad-child",
+    "kind": "plan",
+    "strict": true,
+    "input": {
+      "plan_id": "p3",
+      "tasks": [
+        {
+          "task_id": "1bad",
+          "prompt": "x"
+        }
+      ]
+    }
+  },
+  {
+    "name": "exec-valid",
+    "kind": "execution",
+    "strict": true,
+    "input": {
+      "execution_id": "e1",
+      "task_id": "t1",
+      "attempt": 1,
+      "node_id": "mac-mini-01",
+      "runtime": "dsh_next",
+      "status": "running"
+    }
+  },
+  {
+    "name": "exec-bad-status",
+    "kind": "execution",
+    "strict": true,
+    "input": {
+      "execution_id": "e2",
+      "task_id": "t1",
+      "attempt": 1,
+      "node_id": "n",
+      "runtime": "dsh_next",
+      "status": "exploded"
+    }
+  },
+  {
+    "name": "exec-attempt-zero",
+    "kind": "execution",
+    "strict": true,
+    "input": {
+      "execution_id": "e3",
+      "task_id": "t1",
+      "attempt": 0,
+      "node_id": "n",
+      "runtime": "shell",
+      "status": "queued"
+    }
+  },
+  {
+    "name": "event-valid",
+    "kind": "event",
+    "strict": true,
+    "input": {
+      "event_id": "mac-mini-01#7",
+      "node_id": "mac-mini-01",
+      "seq": 7,
+      "task_id": "t1",
+      "ts": 1700000000,
+      "type": "task.started"
+    }
+  },
+  {
+    "name": "event-open-namespace",
+    "kind": "event",
+    "strict": true,
+    "input": {
+      "event_id": "n#8",
+      "node_id": "n",
+      "seq": 8,
+      "task_id": "t1",
+      "ts": 1700000001,
+      "type": "runtime.agent_message_chunk"
+    }
+  },
+  {
+    "name": "event-undeclared",
+    "kind": "event",
+    "strict": true,
+    "input": {
+      "event_id": "n#9",
+      "node_id": "n",
+      "seq": 9,
+      "task_id": "t1",
+      "ts": 1700000002,
+      "type": "made.up.thing"
+    }
+  },
+  {
+    "name": "event-seq-zero",
+    "kind": "event",
+    "strict": true,
+    "input": {
+      "event_id": "n#0",
+      "node_id": "n",
+      "seq": 0,
+      "task_id": "t1",
+      "ts": 1,
+      "type": "task.started"
+    }
+  },
+  {
+    "name": "result-valid",
+    "kind": "result",
+    "strict": true,
+    "input": {
+      "task_id": "t1",
+      "status": "completed",
+      "text": "done",
+      "duration_ms": 120,
+      "validation": {
+        "ok": true,
+        "note": "contains \"ok\""
+      },
+      "artifacts": [
+        {
+          "path": "out.txt",
+          "size": 15,
+          "sha256": "0426f716684a420e9f5d61a30cd1d82796876dbc77303a64d3a7b3a4d995037c"
+        }
+      ]
+    }
+  },
+  {
+    "name": "result-bad-class",
+    "kind": "result",
+    "strict": true,
+    "input": {
+      "task_id": "t1",
+      "status": "failed",
+      "error_class": "cosmic"
+    }
+  },
+  {
+    "name": "result-bad-sha",
+    "kind": "result",
+    "strict": true,
+    "input": {
+      "task_id": "t1",
+      "status": "completed",
+      "artifacts": [
+        {
+          "path": "a.txt",
+          "sha256": "NOTAHASH"
+        }
+      ]
+    }
+  },
+  {
+    "name": "result-unknown-field",
+    "kind": "result",
+    "strict": false,
+    "input": {
+      "task_id": "t1",
+      "status": "completed",
+      "extra_note": "hello"
+    }
+  },
+  {
+    "name": "task-isolate",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t-iso",
+      "prompt": "x",
+      "isolate": true
+    }
+  },
+  {
+    "name": "task-isolate-not-bool",
+    "kind": "task",
+    "strict": true,
+    "input": {
+      "task_id": "t-iso2",
+      "prompt": "x",
+      "isolate": "yes"
+    }
+  }
+]

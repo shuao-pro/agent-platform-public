@@ -1,0 +1,22 @@
+{
+  "plan_id": "cold-ref",
+  "max_concurrency": 2,
+  "retry_on_validation": false,
+  "tasks": [
+    {
+      "task_id": "cold-a",
+      "prompt": "echo COLD",
+      "runtime": "shell",
+      "timeout_s": 30,
+      "expect": "COLD"
+    },
+    {
+      "task_id": "cold-b",
+      "prompt": "echo NEXT",
+      "runtime": "shell",
+      "depends_on": [
+        "cold-a"
+      ]
+    }
+  ]
+}

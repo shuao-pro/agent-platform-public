@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dsh://agent-protocol/event/1.0.0",
+  "title": "Event",
+  "description": "节点发出的事实。event_id = node_id + '#' + seq，跨节点唯一、单节点单调。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "node_id",
+    "seq",
+    "task_id",
+    "ts",
+    "type"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 160
+    },
+    "node_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "ts": {
+      "type": "number",
+      "minimum": 0
+    },
+    "type": {
+      "type": "string",
+      "step": "event_type",
+      "description": "枚举见 semantics.json 的 event_types；runtime.<sessionUpdate> 为开放命名空间。"
+    },
+    "payload": {
+      "type": "object"
+    }
+  }
+}
