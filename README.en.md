@@ -234,13 +234,6 @@ node deploy/check.mjs          # prints TLS on that line when the wire is encryp
 
 The allowlist contains only `127.0.0.1` and `::1` by default: the first cross-machine call gets a 403 `peer_not_allowed`. That is deliberate — add the peer to `allow` (or set `DSH_GATEWAY_ALLOW`) and it works. Over the tailnet, use the hostname rather than the IP so the certificate SAN matches.
 
-## Known Limitations
-
-- Whether `suspect` should later be escalated to a failure, and whether a human needs to step in, is currently decided by a person looking at `observe`; there is no automatic policy.
-- Codex / Claude Code are not yet integrated as a runtime; DSH itself currently takes on the equivalent responsibility.
-- There is no auto-start on boot on the Windows side (system policy refuses registration), relying on the orchestrator's startup TCP probe to self-heal and bring the LLM bridge up.
-- `ap deploy push` prefers ssh and falls back to the execution port when ssh is not configured. ssh needs this machine's public key in the node's `~/.ssh/authorized_keys` (`ap nodes` prints where it points and what is missing); configured is not the same as working — without the key it falls back to the port, and the first log line always states which channel won and why. The ssh shell is sshd's non-login shell whose `PATH` has no node, so `swap.sh` / `install.sh` look for it themselves (`~/.local/bin`, brew, nvm, fnm, asdf, then `command -v node`); if it lives elsewhere, `AP_NODE=/path/to/node ap deploy push`.
-
 ## License
 
 MIT, see [LICENSE](LICENSE).

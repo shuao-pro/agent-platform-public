@@ -232,13 +232,6 @@ node deploy/check.mjs          # 传输加密时这一行会写 TLS
 
 放行名单默认只含 `127.0.0.1` 与 `::1`：跨机第一次连会拿到 403 `peer_not_allowed`，这是设计如此 —— 把对方地址写进 `allow`（或设 `DSH_GATEWAY_ALLOW`）即可。走 tailnet 就把 tailnet 地址写进去，CN 用域名、不要用 IP，证书 SAN 要对得上。
 
-## 已知限制
-
-- `suspect` 之后要不要升级为失败、要不要人工介入，目前由人看 `observe` 决定，没有自动策略。
-- Codex / Claude Code 尚未作为 runtime 接入，当前由 DSH 自身承担同等职责。
-- Windows 侧无开机自启（系统策略拒绝注册），靠 orchestrator 启动时 TCP 探测自愈拉起 LLM 桥。
-- `ap deploy push` 默认优先走 ssh，没配 ssh 才退回执行口。ssh 需要先把本机公钥装到节点的 `~/.ssh/authorized_keys`（`ap nodes` 会告诉你连哪、缺什么）；这不是「配好了就一定有」——没装公钥时退回执行口，日志里会写明为什么退。ssh 进来是 sshd 的非登录 shell，`PATH` 里没有 node，所以 `swap.sh` / `install.sh` 自己找（`~/.local/bin`、brew、nvm、fnm、asdf，最后 `command -v node`）；装在别处就 `AP_NODE=/path/to/node ap deploy push`。
-
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
