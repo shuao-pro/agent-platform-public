@@ -239,54 +239,6 @@ console: 换一个端口：ap console --port 8791，或先停掉占用者
 
 细节见 README 的「Web 控制台」一节。
 
-### ap deploy check / push
-
-`ap deploy push` 把这份代码打包送到 Mac 节点并热切换。传输有两条路：**ssh**（优先）和**执行口**（HTTP 分段上传）。
-
-```bash
-ap deploy check              # 端到端检查（本机桥 → 节点 → 直连通道 → ssh → 协议）
-ap deploy push               # 默认 auto：配了 ssh 就先试 ssh，连不上退回执行口
-ap deploy push --ssh         # 只用 ssh；没配或连不上直接失败，不偷偷退回
-ap deploy push --http        # 只用执行口
-ap deploy push --check       # 推完顺手跑一遍 check
-ap deploy push --no-swap     # 只上传，不热切换
-```
-
-第一行就写明走了哪条通道、以及为什么：
-
-```text
-$ ap deploy push --check
-通道 ssh（nodes.json 配了 ssh，优先试它）
-PACKED   128 个文件 4211 KB
-UPLOADED app.tgz 182331 B sha256 6f1c… → /Users/you/AgentPlatform/staging
-UNPACKED → app/
-SWAP_OK  3.4s
-```
-
-auto 退回执行口时会把原因打出来（`ssh 连不上：Permission denied (publickey,password,keyboard-interactive)`）——
-「悄悄换了通道」比「换通道」本身更难查。
-
-清单里配 ssh（相对路径按清单所在目录解析）：
-
-```json
-"ssh": {
-  "host": "<mac-host>",
-  "user": "you",
-  "port": 22,
-  "key": "C:/Users/you/.ssh/id_ed25519",
-  "remoteShellKind": "posix"
-}
-```
-
-三件容易踩的：
-
-- 私钥有口令时 ssh 会等交互输入，在 CI 或 agent 会话里等于卡死。去掉口令（`ssh-keygen -p -f <key> -N ''`），或起 ssh-agent 并让 `SSH_AUTH_SOCK` 指过去。
-- `remoteShellKind: "cmd"` 是给「远端默认 shell 是 cmd.exe」的节点用的；此时远端命令里不能出现双引号——`deploy/ssh.mjs` 会直接报错，不去猜 cmd 的转义规则。
-- 走 ssh 时节点**本机**要有 `curl`（健康检查在远端跑：`curl -sS -m 8 http://127.0.0.1:8800/health`，TLS 时加 `-k`——那是存活判断，不是信任判断）。
-
-Windows 上 ssh 客户端要挑：系统自带的 `C:\Windows\System32\OpenSSH\ssh.exe` 实测任何参数都 exit 255、零输出；能用的那份是 `C:\Program Files\Git\usr\bin\ssh.exe`。
-`deploy/ssh.mjs` 按「Git → Program Files → System32 → PATH」顺序试，判断依据是 `ssh -V` 真的报出版本号，而不是「文件存在」。
-
 ### ap nodes
 
 `ap node` 是「绕过编排器直连节点」，`ap nodes` 是「我到底连的是哪台、凭什么信它」——两件事，别混。
@@ -390,11 +342,12 @@ auto 退回执行口时会把原因打出来（`ssh 连不上：Permission denie
 }
 ```
 
-三件容易踩的：
+四件容易踩的：
 
 - 私钥有口令时 ssh 会等交互输入，在 CI 或 agent 会话里等于卡死。去掉口令（`ssh-keygen -p -f <key> -N ''`），或起 ssh-agent 并让 `SSH_AUTH_SOCK` 指过去。
 - `remoteShellKind: "cmd"` 是给「远端默认 shell 是 cmd.exe」的节点用的；此时远端命令里不能出现双引号——`deploy/ssh.mjs` 会直接报错，不去猜 cmd 的转义规则。
 - 走 ssh 时节点**本机**要有 `curl`（健康检查在远端跑：`curl -sS -m 8 http://127.0.0.1:8800/health`，TLS 时加 `-k`——那是存活判断，不是信任判断）。
+- ssh 进来是 sshd 的**非登录 shell**，`PATH` 里通常没有 `node`（实测那台 Mac 只有 `/usr/bin:/bin:/usr/sbin:/sbin`）。`deploy/mac/swap.sh` 与 `install.sh` 里的 `find_node()` 会自己找：`AP_NODE` → `~/.local/bin` → `/opt/homebrew/bin` → `~/.volta/bin` → nvm / fnm / asdf 的版本目录 → 最后才 `command -v node`。node 装在别处就 `AP_NODE=/path/to/node ap deploy push` 指过去。报错写的是「找不到 node」而不是「没装 node」——这两件事要分开说，否则人会去重装一遍。
 
 Windows 上 ssh 客户端要挑：系统自带的 `C:\Windows\System32\OpenSSH\ssh.exe` 实测任何参数都 exit 255、零输出；能用的那份是 `C:\Program Files\Git\usr\bin\ssh.exe`。
 `deploy/ssh.mjs` 按「Git → Program Files → System32 → PATH」顺序试，判断依据是 `ssh -V` 真的报出版本号，而不是「文件存在」。

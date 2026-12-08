@@ -208,6 +208,10 @@ ssh-copy-id -i ~/.ssh/id_ed25519.pub you@<mac-host>
 Windows 上要挑 ssh 客户端：系统自带的 `C:\Windows\System32\OpenSSH\ssh.exe` 实测任何参数都 exit 255、零输出；
 能用的是 `C:\Program Files\Git\usr\bin\ssh.exe`。`deploy/ssh.mjs` 按顺序试，判据是 `ssh -V` 真报出版本号。
 
+另一头也有个坑：ssh 进来是 sshd 的非登录 shell，`PATH` 里通常**没有 node**（实测 `PATH=/usr/bin:/bin:/usr/sbin:/sbin`），所以 `swap.sh` / `install.sh` 里有一份 `find_node()` 自己找：`AP_NODE` → `~/.local/bin` → `/opt/homebrew/bin` → `~/.volta/bin` → nvm / fnm / asdf 的版本目录 → 最后才 `command -v node`。报错写的是「找不到 node（可用 AP_NODE 指定）」而不是「没装 node」——混在一起，人会去重装一遍。
+
+顺带一个只在 zsh 下出现的坑：脚本里的局部变量**不能叫 `path`**。zsh 把 `path` 与 `PATH` 绑成同一个东西，健康检查函数里把 `path` 赋成 `/health` 就等于把本函数的 `PATH` 改成 `/health`，于是 `curl` 与 `sleep` 全部「找不到」，检查永远失败（bash 里同样的代码是对的）。R35 机检这一条。
+
 ### 上传是怎么过去的（POST /upload）
 
 节点执行口新增 `POST /upload?path=<绝对路径>`，单次流式落盘，返回 `{ok,path,bytes,sha256}`。

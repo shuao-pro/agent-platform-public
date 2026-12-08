@@ -197,7 +197,7 @@ console.log(run.detail.progress, run.detail.critical_path);  // 统计来自控�
 ## 验证基线
 
 ```bash
-node protocol/check-boundaries.mjs   # 447 assertions
+node protocol/check-boundaries.mjs   # 451 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS（真跑一个跨机任务）
@@ -237,7 +237,7 @@ node deploy/check.mjs          # 传输加密时这一行会写 TLS
 - `suspect` 之后要不要升级为失败、要不要人工介入，目前由人看 `observe` 决定，没有自动策略。
 - Codex / Claude Code 尚未作为 runtime 接入，当前由 DSH 自身承担同等职责。
 - Windows 侧无开机自启（系统策略拒绝注册），靠 orchestrator 启动时 TCP 探测自愈拉起 LLM 桥。
-- `ap deploy push` 默认优先走 ssh，没配 ssh 才退回执行口。ssh 需要先把本机公钥装到节点的 `~/.ssh/authorized_keys`（`ap nodes` 会告诉你连哪、缺什么）；这不是「配好了就一定有」——没装公钥时退回执行口，日志里会写明为什么退。
+- `ap deploy push` 默认优先走 ssh，没配 ssh 才退回执行口。ssh 需要先把本机公钥装到节点的 `~/.ssh/authorized_keys`（`ap nodes` 会告诉你连哪、缺什么）；这不是「配好了就一定有」——没装公钥时退回执行口，日志里会写明为什么退。ssh 进来是 sshd 的非登录 shell，`PATH` 里没有 node，所以 `swap.sh` / `install.sh` 自己找（`~/.local/bin`、brew、nvm、fnm、asdf，最后 `command -v node`）；装在别处就 `AP_NODE=/path/to/node ap deploy push`。
 
 ## License
 

@@ -208,6 +208,10 @@ Deliberately not done: **auto always prints why it fell back to the port**, and 
 On Windows, pick the ssh client carefully: the built-in `C:\Windows\System32\OpenSSH\ssh.exe` exits 255 with no output for every argument;
 the working one is `C:\Program Files\Git\usr\bin\ssh.exe`. `deploy/ssh.mjs` tries them in order and accepts only one whose `ssh -V` prints a version.
 
+The other end has a trap too: ssh gives you sshd's non-login shell, whose `PATH` normally has **no node** (measured `PATH=/usr/bin:/bin:/usr/sbin:/sbin`), so `swap.sh` / `install.sh` carry a `find_node()` that looks itself: `AP_NODE` → `~/.local/bin` → `/opt/homebrew/bin` → `~/.volta/bin` → the nvm / fnm / asdf version directories → and only then `command -v node`. The message reads "node not found (set AP_NODE)" rather than "node is not installed" — mixing those up gets you a pointless reinstall.
+
+A trap that only appears under zsh: a local variable must **not** be called `path`. zsh ties `path` to `PATH`, so assigning `/health` in the health check swaps that function's whole `PATH` for `/health`; `curl` and `sleep` then become unfindable and the check can never pass (the same code is correct under bash). R35 machine-checks it.
+
 ### How the Upload Gets Across (POST /upload)
 
 The node execution port gained `POST /upload?path=<absolute path>`, a single streaming write to disk that returns `{ok,path,bytes,sha256}`.

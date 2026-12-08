@@ -429,6 +429,13 @@
       ],
       "pattern": "ssh\\.exe|/usr/bin/ssh",
       "must": "absent"
+    },
+    {
+      "id": "R35",
+      "claim": "mac 侧脚本是 zsh：不许用 path 当局部变量名 —— zsh 里 path 与 PATH 绑在一起，local path=/health 会让本函数的 curl 与 sleep 全部「找不到」，健康检查永远失败（bash 里同样的代码是对的，所以本机测不出来）",
+      "path": "{deploy/mac}",
+      "pattern": "local\\s+path=",
+      "must": "absent"
     }
   ]
 }

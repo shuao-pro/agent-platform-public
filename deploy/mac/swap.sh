@@ -22,10 +22,6 @@ REPO=${REPO:-${SELF:h:h:h}}
 AGENT_HOME=${DSH_AGENT_HOME:-$HOME/AgentPlatform}
 LA=$HOME/Library/LaunchAgents
 U=$(id -u)
-# 令牌没有默认值。热切换只换代码、不碰 plist，所以直接读装好的那份；
-# 这样「装的时候生成的令牌」和「切换后健康检查用的令牌」不可能是两个。
-GW_TOKEN=${DSH_GATEWAY_TOKEN:-$(plutil -extract EnvironmentVariables.DSH_GATEWAY_TOKEN raw -o - "$LA/local.dsh.agent.plist" 2>/dev/null || true)}
-[[ -n $GW_TOKEN ]] || { print -u2 "!! 找不到网关令牌：先跑 install.sh，或设 DSH_GATEWAY_TOKEN"; exit 1; }
 LOG=${DSH_SWAP_LOG:-/tmp/dsh-swap.log}
 PORTS=${DSH_SWAP_PORTS:-8900,8967,8965}
 PREV=$AGENT_HOME/app.prev
@@ -33,6 +29,42 @@ KEEP_PREV=1
 
 say() { print -r -- "== $*"; }
 die() { print -u2 "!! $*"; exit 1; }
+
+# ---- node 定位：ssh / launchd / cron 给的 PATH 里通常没有 brew 与 nvm ----------------
+# 通过执行口跑时继承的是节点自己的 PATH（含 node）；通过 ssh 跑时是 sshd 的非登录
+# shell，PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，于是 command -v node 是空的。
+# 这不是「没装 node」，是「没找到 node」—— 两者必须分开说，否则人会去重装一遍。
+find_node() {
+  local c d
+  # 版本目录要 glob：zsh 匹配不到会当成错误直接退出，所以只在这台机器是 zsh 时
+  # 打开 null_glob（bash 里这行根本不执行，脚本也能被 bash -n 检查）。
+  if [[ -n ${ZSH_VERSION:-} ]]; then
+    setopt local_options null_glob
+  fi
+  # .local/bin 是这台 Mac 上 node 的实际位置（v26.13.1），brew 与 nvm 都不在；
+  # 这三类都试，才不会因为「换了一台机器」就找不到 node。
+  for c in "${AP_NODE:-}" "$HOME/.local/bin/node" /opt/homebrew/bin/node /opt/homebrew/opt/node/bin/node "$HOME/bin/node" /usr/local/bin/node "$HOME/.volta/bin/node" /usr/bin/node; do
+    if [[ -n $c && -x $c ]]; then
+      print -r -- "$c"
+      return 0
+    fi
+  done
+  for d in "$HOME/.nvm/versions/node" "$HOME/.local/share/fnm/node-versions" "$HOME/.asdf/installs/nodejs"; do
+    [[ -d $d ]] || continue
+    for c in "$d"/*/bin/node "$d"/*/installation/bin/node; do
+      if [[ -x $c ]]; then
+        print -r -- "$c"
+        return 0
+      fi
+    done
+  done
+  c=$(command -v node 2>/dev/null || true)
+  if [[ -n $c && -x $c ]]; then
+    print -r -- "$c"
+    return 0
+  fi
+  return 1
+}
 
 CHECK_ONLY=0
 STATUS_ONLY=0
@@ -59,7 +91,7 @@ fi
 # ---- detached：换服务会杀掉承载命令的进程组，先把自己挪出去 ---------------
 if (( CHECK_ONLY == 0 )) && [[ -z ${DSH_SWAP_DETACHED:-} ]]; then
   : > "$LOG"
-  "$(command -v node || die '找不到 node')" -e '
+  "$(find_node || die '找不到 node（节点是纯 Node 实现，需要 >= 24；ssh 进来时 PATH 里通常没有 nvm/brew，可用 AP_NODE 指定）')" -e '
     const { spawn } = require("node:child_process");
     const fs = require("node:fs");
     const log = process.env.DSH_SWAP_LOG || "/tmp/dsh-swap.log";
@@ -87,8 +119,8 @@ say "agent home : $AGENT_HOME"
 [[ -d $AGENT_HOME ]] || die "节点没装过（$AGENT_HOME 不存在），先跑 install.sh"
 [[ -f $LA/local.dsh.agent.plist ]] || die "launchd 还没有 local.dsh.agent，先跑 install.sh"
 
-NODE_BIN=$(command -v node || true)
-[[ -n $NODE_BIN ]] || die "找不到 node（节点是纯 Node 实现，需要 >= 24）"
+NODE_BIN=$(find_node || true)
+[[ -n $NODE_BIN ]] || die "找不到 node（节点是纯 Node 实现，需要 >= 24；ssh 进来时 PATH 里通常没有 nvm/brew，可用 AP_NODE 指定）"
 say "node       : $NODE_BIN ($($NODE_BIN -v))"
 $NODE_BIN -e 'import("node:sqlite").then(()=>process.exit(0)).catch(()=>process.exit(1))' \
   || die "当前 node 没有内置 node:sqlite（需要 >= 24）"
@@ -175,9 +207,12 @@ healthy_plain() {  # healthy_plain <url> <token> <seconds>
 }
 
 healthy() {  # healthy <path> <token> <seconds>
-  local path=$1 tok=$2 secs=$3 n=0
+  # 局部变量不能叫 path：zsh 里 path 与 PATH 是绑定的同一个东西，把 path 赋成
+  # "/health" 就等于把本函数的 PATH 改成 "/health" —— 于是 curl 与 sleep 都找不到，
+  # 健康检查永远失败（bash 不会这样，所以本机看不出来）。见 R35。
+  local p=$1 tok=$2 secs=$3 n=0
   while (( n < secs*2 )); do
-    if probe -f -m 2 -H "X-DSH-Token: $tok" "$SCHEME://127.0.0.1:8800$path" >/dev/null 2>&1; then return 0; fi
+    if probe -f -m 2 -H "X-DSH-Token: $tok" "$SCHEME://127.0.0.1:8800$p" >/dev/null 2>&1; then return 0; fi
     sleep 0.5
     n=$((n+1))
   done

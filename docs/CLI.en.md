@@ -249,56 +249,6 @@ and the "console port" check in `ap doctor` uses the same copy — one question 
 
 For details see the "Web console" section of the README.
 
-### ap deploy check / push
-
-`ap deploy push` packages this code, sends it to the Mac node and hot-swaps it. There are two transports:
-**ssh** (preferred) and the **execution port** (chunked HTTP upload).
-
-```bash
-ap deploy check              # end-to-end check (local bridge -> node -> direct channel -> ssh -> protocol)
-ap deploy push               # default auto: try ssh when configured, fall back to the port
-ap deploy push --ssh         # ssh only; fail loudly when unset or unreachable
-ap deploy push --http        # execution port only
-ap deploy push --check       # run check after pushing
-ap deploy push --no-swap     # upload without hot-swapping
-```
-
-The first line says which transport was used, and why:
-
-```text
-$ ap deploy push --check
-通道 ssh（nodes.json 配了 ssh，优先试它）
-PACKED   128 个文件 4211 KB
-UPLOADED app.tgz 182331 B sha256 6f1c… → /Users/you/AgentPlatform/staging
-UNPACKED → app/
-SWAP_OK  3.4s
-```
-
-When auto falls back to the port it prints the reason (`ssh 连不上：Permission denied (publickey,password,keyboard-interactive)`) —
-a silent transport switch is harder to debug than the switch itself.
-
-Configure ssh in the manifest (relative paths resolve against its own directory):
-
-```json
-"ssh": {
-  "host": "<mac-host>",
-  "user": "you",
-  "port": 22,
-  "key": "C:/Users/you/.ssh/id_ed25519",
-  "remoteShellKind": "posix"
-}
-```
-
-Three things that bite:
-
-- A passphrase-protected key makes ssh wait for interactive input, which hangs a CI or agent session. Strip it (`ssh-keygen -p -f <key> -N ''`) or run an ssh-agent and point `SSH_AUTH_SOCK` at it.
-- `remoteShellKind: "cmd"` is for nodes whose default shell is cmd.exe; the remote command then may not contain a double quote — `deploy/ssh.mjs` fails instead of guessing cmd's escaping rules.
-- The node itself needs `curl` (the health probe runs remotely: `curl -sS -m 8 http://127.0.0.1:8800/health`, with `-k` under TLS — that is a liveness probe, not a trust decision).
-
-On Windows, pick the ssh client carefully: the built-in `C:\Windows\System32\OpenSSH\ssh.exe` exits 255 with no output for every argument;
-the working one is `C:\Program Files\Git\usr\bin\ssh.exe`. `deploy/ssh.mjs` tries Git -> Program Files -> System32 -> PATH,
-and accepts a candidate only when `ssh -V` actually prints a version, not merely when the file exists.
-
 ### ap nodes
 
 `ap node` bypasses the orchestrator to talk to a node directly; `ap nodes` answers "which node am I actually talking to, and why do I trust it". Two different questions.
@@ -405,11 +355,12 @@ Configure ssh in the manifest (relative paths resolve against its own directory)
 }
 ```
 
-Three things that bite:
+Four things that bite:
 
 - A passphrase-protected key makes ssh wait for interactive input, which hangs a CI or agent session. Strip it (`ssh-keygen -p -f <key> -N ''`) or run an ssh-agent and point `SSH_AUTH_SOCK` at it.
 - `remoteShellKind: "cmd"` is for nodes whose default shell is cmd.exe; the remote command then may not contain a double quote — `deploy/ssh.mjs` fails instead of guessing cmd's escaping rules.
 - The node itself needs `curl` (the health probe runs remotely: `curl -sS -m 8 http://127.0.0.1:8800/health`, with `-k` under TLS — that is a liveness probe, not a trust decision).
+- The ssh shell is sshd's **non-login shell**, whose `PATH` normally has no `node` (the Mac we tested had only `/usr/bin:/bin:/usr/sbin:/sbin`). `find_node()` in `deploy/mac/swap.sh` and `install.sh` looks itself: `AP_NODE` → `~/.local/bin` → `/opt/homebrew/bin` → `~/.volta/bin` → the nvm / fnm / asdf version directories → and only then `command -v node`. If node lives elsewhere, point at it with `AP_NODE=/path/to/node ap deploy push`. The message says "node not found", never "not installed": keeping those apart is what stops someone reinstalling node for nothing.
 
 On Windows, pick the ssh client carefully: the built-in `C:\Windows\System32\OpenSSH\ssh.exe` exits 255 with no output for every argument;
 the working one is `C:\Program Files\Git\usr\bin\ssh.exe`. `deploy/ssh.mjs` tries Git -> Program Files -> System32 -> PATH,

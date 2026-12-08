@@ -198,7 +198,7 @@ Fields are closed-validated by `protocol/schemas/plan.schema.json`; a wrong fiel
 ## Verification Baseline
 
 ```bash
-node protocol/check-boundaries.mjs   # 447 assertions
+node protocol/check-boundaries.mjs   # 451 assertions
 node protocol/test/parity.mjs        # 32/32 JS ≡ Python
 node orchestrator/selfcheck.mjs      # 9/9 plans match expectation
 node deploy/check.mjs                # 8/8 PASS (really runs one cross-machine task)
@@ -239,7 +239,7 @@ The allowlist contains only `127.0.0.1` and `::1` by default: the first cross-ma
 - Whether `suspect` should later be escalated to a failure, and whether a human needs to step in, is currently decided by a person looking at `observe`; there is no automatic policy.
 - Codex / Claude Code are not yet integrated as a runtime; DSH itself currently takes on the equivalent responsibility.
 - There is no auto-start on boot on the Windows side (system policy refuses registration), relying on the orchestrator's startup TCP probe to self-heal and bring the LLM bridge up.
-- `ap deploy push` prefers ssh and falls back to the execution port when ssh is not configured. ssh needs this machine's public key in the node's `~/.ssh/authorized_keys` (`ap nodes` prints where it points and what is missing); configured is not the same as working — without the key it falls back to the port, and the first log line always states which channel won and why.
+- `ap deploy push` prefers ssh and falls back to the execution port when ssh is not configured. ssh needs this machine's public key in the node's `~/.ssh/authorized_keys` (`ap nodes` prints where it points and what is missing); configured is not the same as working — without the key it falls back to the port, and the first log line always states which channel won and why. The ssh shell is sshd's non-login shell whose `PATH` has no node, so `swap.sh` / `install.sh` look for it themselves (`~/.local/bin`, brew, nvm, fnm, asdf, then `command -v node`); if it lives elsewhere, `AP_NODE=/path/to/node ap deploy push`.
 
 ## License
 

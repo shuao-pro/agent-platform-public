@@ -28,7 +28,43 @@ if [[ -r $TOKENS_FILE ]]; then
   source "$TOKENS_FILE"
   set +a
 fi
-rand_token() { node -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))'; }
+# ---- node 定位：ssh / launchd / cron 给的 PATH 里通常没有 brew 与 nvm ----------------
+# 通过执行口跑时继承的是节点自己的 PATH（含 node）；通过 ssh 跑时是 sshd 的非登录
+# shell，PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，于是 command -v node 是空的。
+# 这不是「没装 node」，是「没找到 node」—— 两者必须分开说，否则人会去重装一遍。
+find_node() {
+  local c d
+  # 版本目录要 glob：zsh 匹配不到会当成错误直接退出，所以只在这台机器是 zsh 时
+  # 打开 null_glob（bash 里这行根本不执行，脚本也能被 bash -n 检查）。
+  if [[ -n ${ZSH_VERSION:-} ]]; then
+    setopt local_options null_glob
+  fi
+  # .local/bin 是这台 Mac 上 node 的实际位置（v26.13.1），brew 与 nvm 都不在；
+  # 这三类都试，才不会因为「换了一台机器」就找不到 node。
+  for c in "${AP_NODE:-}" "$HOME/.local/bin/node" /opt/homebrew/bin/node /opt/homebrew/opt/node/bin/node "$HOME/bin/node" /usr/local/bin/node "$HOME/.volta/bin/node" /usr/bin/node; do
+    if [[ -n $c && -x $c ]]; then
+      print -r -- "$c"
+      return 0
+    fi
+  done
+  for d in "$HOME/.nvm/versions/node" "$HOME/.local/share/fnm/node-versions" "$HOME/.asdf/installs/nodejs"; do
+    [[ -d $d ]] || continue
+    for c in "$d"/*/bin/node "$d"/*/installation/bin/node; do
+      if [[ -x $c ]]; then
+        print -r -- "$c"
+        return 0
+      fi
+    done
+  done
+  c=$(command -v node 2>/dev/null || true)
+  if [[ -n $c && -x $c ]]; then
+    print -r -- "$c"
+    return 0
+  fi
+  return 1
+}
+
+rand_token() { "$(find_node)" -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))'; }
 GW_TOKEN=${DSH_GATEWAY_TOKEN:-${GW_TOKEN:-}}
 BRIDGE_TOKEN=${DSH_BRIDGE_TOKEN:-${BRIDGE_TOKEN:-}}
 [[ -n $GW_TOKEN ]] || GW_TOKEN=$(rand_token)
@@ -47,7 +83,7 @@ die() { print -u2 "!! $*"; exit 1; }
 if [[ "${1:-}" == "--detach" && -z "${DSH_INSTALL_DETACHED:-}" ]]; then
   DSH_INSTALL_LOG=${DSH_INSTALL_LOG:-/tmp/dsh-install.log}
   : > "$DSH_INSTALL_LOG"
-  DSH_INSTALL_DETACHED=1 "$(command -v node)" -e '
+  DSH_INSTALL_DETACHED=1 "$(find_node || die '找不到 node（节点是纯 Node 实现，需要 >= 24；ssh 进来时 PATH 里通常没有 nvm/brew，可用 AP_NODE 指定）')" -e '
     const { spawn } = require("node:child_process");
     const fs = require("node:fs");
     const log = process.env.DSH_INSTALL_LOG || "/tmp/dsh-install.log";
@@ -73,17 +109,13 @@ say "node id    : $NODE_ID"
 [[ -d $REPO/core && -d $REPO/nodes/mac && -d $REPO/protocol ]] \
   || die "REPO 看起来不对：$REPO 里没有 core/ nodes/ protocol/"
 
-NODE_BIN=$(command -v node || true)
-[[ -n $NODE_BIN ]] || die "找不到 node。节点是纯 Node 实现，需要 Node >= 24：
+NODE_BIN=$(find_node || true)
+[[ -n $NODE_BIN ]] || die "找不到 node。节点是纯 Node 实现，需要 Node >= 24（ssh 进来时 PATH 里通常没有 nvm/brew，可用 AP_NODE 指定）：
   brew install node          # 或 nvm install 22
   # 装完确认：node -v"
 say "node       : $NODE_BIN ($($NODE_BIN -v))"
 $NODE_BIN -e 'import("node:sqlite").then(()=>process.exit(0)).catch(()=>process.exit(1))' \
   || die "当前 node 没有内置 node:sqlite（需要 >= 24；22.x 要 --experimental-sqlite。当前 $($NODE_BIN -v)）"
-
-gen() { $NODE_BIN -e 'console.log(require("node:crypto").randomBytes(16).toString("hex"))'; }
-if [[ -z $GW_TOKEN ]]; then GW_TOKEN=$(gen); GW_GENERATED=1; fi
-if [[ -z $BRIDGE_TOKEN ]]; then BRIDGE_TOKEN=$(gen); BR_GENERATED=1; fi
 
 command -v dsh >/dev/null || print -u2 "警告：找不到 dsh，dsh_next 运行时任务会全部失败（shell 任务不受影响）"
 
@@ -238,12 +270,3 @@ if [[ "$GATEWAY_ALLOW" == "127.0.0.1,::1" ]]; then
 fi
 print -r -- ""
 print -r -- "INSTALL_OK  节点已就绪；Windows 侧跑 node deploy/check.mjs 做端到端确认。"
-print -r -- ""
-print -r -- "把这两个令牌填到控制面（Windows）的环境变量里："
-print -r -- "  GW_TOKEN=$GW_TOKEN"
-print -r -- "  DSH_BRIDGE_TOKEN=$BRIDGE_TOKEN"
-if (( GW_GENERATED || BR_GENERATED )); then
-  print -r -- "  （本次是新生成的；再跑一次 install.sh 会沿用已装的 plist，不会换令牌）"
-fi
-print -r -- "当前放行的来源地址：$GATEWAY_ALLOW"
-print -r -- "只放行了本机。跨机要加控制面地址：DSH_GATEWAY_ALLOW=<控制面IP> ./deploy/mac/install.sh"
